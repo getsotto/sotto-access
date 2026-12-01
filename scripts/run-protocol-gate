@@ -30,16 +30,23 @@ fi
 
 sotto_checkout=$(cd -- "$1" && pwd -P)
 caddy_arg=$2
-if [[ "$caddy_arg" == */* ]]; then
-    caddy=$caddy_arg
-else
-    caddy=$(command -v -- "$caddy_arg" || true)
-fi
-if [[ -z "$caddy" || ! -f "$caddy" || ! -x "$caddy" ]]; then
-    printf 'Caddy argument %s must point to an executable Caddy binary.\n' "$caddy_arg" >&2
-    exit 2
-fi
-caddy=$(cd -- "$(dirname -- "$caddy")" && pwd -P)/$(basename -- "$caddy")
+
+# Pre-flight check for Caddy
+check_caddy() {
+    if [[ "$caddy_arg" == */* ]]; then
+        caddy=$caddy_arg
+    else
+        caddy=$(command -v -- "$caddy_arg" || true)
+    fi
+    if [[ -z "$caddy" || ! -f "$caddy" || ! -x "$caddy" ]]; then
+        printf 'Error: Caddy argument "%s" must point to an executable Caddy binary.\n' "$caddy_arg" >&2
+        printf 'Please provide a valid path to a Caddy executable or ensure Caddy is in your PATH.\n' >&2
+        exit 2
+    fi
+    caddy=$(cd -- "$(dirname -- "$caddy")" && pwd -P)/$(basename -- "$caddy")
+}
+
+check_caddy
 
 if [[ $(git -C "$sotto_checkout" rev-parse HEAD) != "$sotto_revision" ]] \
     || ! git -C "$sotto_checkout" diff HEAD --quiet; then

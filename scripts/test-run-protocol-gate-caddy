@@ -27,4 +27,7 @@ expect_caddy_error "$missing_caddy"
 chmod 644 "$non_executable"
 expect_caddy_error "$non_executable"
 
+# Test with a directory path (should fail)
+expect_caddy_error "/tmp"
+
 printf 'Caddy prerequisite checks passed.\n'
