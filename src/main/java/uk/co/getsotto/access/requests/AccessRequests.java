@@ -98,8 +98,11 @@ class AccessRequests {
     }
 
     private static boolean validReason(String reason) {
-        return reason == null || (reason.codePointCount(0, reason.length()) <= 500 && reason.codePoints().noneMatch(
-                c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'));
+        if (reason == null) return true;
+        // Normalize line breaks to LF for counting, but preserve original in storage
+        String normalized = reason.replace("\r\n", "\n").replace("\r", "\n");
+        return normalized.codePointCount(0, normalized.length()) <= 500 && reason.codePoints().noneMatch(
+                c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t');
     }
 
     private Open open(Target target) {
