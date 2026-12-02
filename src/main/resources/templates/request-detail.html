@@ -26,6 +26,9 @@
         <button type="submit" name="action" value="approve">Approve request</button>
         <button type="submit" name="action" value="decline">Decline request</button>
     </form>
+    <div th:if="${detail.canReview()}" class="review-queue-link">
+        <a th:href="${'/orgs/' + detail.request.organisation + '/reviews'}">Review queue</a>
+    </div>
     <section th:if="${detail.request.state == 'Approved'}">
         <h2>Awaiting grant in Sotto</h2>
         <p>An organisation admin or owner with the environment key can share it with the requester in Sotto.</p>
