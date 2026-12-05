@@ -141,6 +141,33 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void publishedEnvironmentOffersItsCanonicalLinkEvenAfterRejectedSubmission() throws Exception {
+        var requester = signIn("requester");
+        var path = "/orgs/" + ORG + "/environments/env";
+        var reason = "a".repeat(501);
+        when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
+        when(requests.submit(requester, ORG, "env", reason))
+                .thenReturn(requestableEnvironment("Use up to 500 characters of plain text for the reason."));
+
+        var rejected = mvc.perform(post(path + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", reason))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString();
+        var manualCopy = "Open the link and copy its address from the browser address bar.";
+        for (var rendered : List.of(page(path), rejected)) {
+            assertThat(rendered).contains(
+                    "src=\"/js/request-link.js\"",
+                    "id=\"copy-environment\" type=\"button\" hidden",
+                    "data-copy-path=\"" + path + "\"",
+                    "Copy environment link</button>",
+                    "<span id=\"copy-result\" role=\"status\"></span>",
+                    "href=\"" + path + "\">published environment</a>",
+                    "<noscript>" + manualCopy + "</noscript>")
+                    .containsOnlyOnce(manualCopy);
+        }
+    }
+
+    @Test
     void requesterDoesNotSeeTheReviewQueueLink() throws Exception {
         var requester = signIn("requester");
         when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true));

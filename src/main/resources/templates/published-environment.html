@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="|${page.label} · Sotto Access|"></title>
     <link rel="stylesheet" href="/css/access.css">
+    <script src="/js/request-link.js" defer></script>
 </head>
 <body>
 <main>
@@ -34,7 +35,12 @@
                   th:aria-invalid="${hasReasonError ? 'true' : null}" th:text="${reason}"></textarea>
         <button type="submit">Request access for myself</button>
     </form>
-    <p>Share this page’s address with a member of your organisation.</p>
+    <p>Share the address of the <a th:href="@{/orgs/{org}/environments/{environment}(org=${org},environment=${environment})}">published environment</a>
+        with a member of your organisation.</p>
+    <button id="copy-environment" type="button" hidden
+            th:attr="data-copy-path=@{/orgs/{org}/environments/{environment}(org=${org},environment=${environment})}">Copy environment link</button>
+    <span id="copy-result" role="status"></span>
+    <noscript>Open the link and copy its address from the browser address bar.</noscript>
 </main>
 </body>
 </html>
