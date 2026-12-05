@@ -35,11 +35,12 @@ class CatalogueController {
 
     @PostMapping(consumes = "application/x-www-form-urlencoded")
     String publish(@PathVariable String org, @RequestParam String environment, @RequestParam String label,
-            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
+            @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor,
+            Model model, HttpServletResponse response) throws Failure {
         try {
             catalogue.publish(actor, org, environment, label);
         } catch (EnvironmentCatalogue.InvalidInput | EnvironmentCatalogue.Missing | EnvironmentCatalogue.AlreadyPublished problem) {
-            String view = catalogue(org, 1, actor, model);
+            String view = catalogue(org, page, actor, model);
             String message = switch (problem) {
                 case EnvironmentCatalogue.Missing ignored -> "Sotto could not find that environment in this organisation.";
                 case EnvironmentCatalogue.AlreadyPublished ignored -> "This environment already has a published label.";

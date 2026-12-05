@@ -97,6 +97,24 @@ class CatalogueViewTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"published", "invalid id"})
+    void rejectedPublicationKeepsTheRenderedCataloguePage(String environment) throws Exception {
+        var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Staging"));
+        doReturn(new EnvironmentCatalogue.Page(entries, true, true, true)).when(catalogue).list(owner, ORG, 2);
+        var formPage = mvc.perform(get(CATALOGUE).param("page", "2"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(input(formPage, "page")).contains("value=\"2\"");
+
+        var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", environment).param("label", "Payments").param("page", "2"))
+                .andExpect(status().is(environment.equals("published") ? 409 : 400))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("href=\"" + CATALOGUE + "/staging\"", ">Staging</a>",
+                "<span>Page 2</span>", "value=\"" + environment + "\"", "value=\"Payments\"");
+    }
+
     @Test
     void initialFormOnlyDescribesTheLabelHelp() throws Exception {
         var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
