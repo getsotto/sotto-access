@@ -357,6 +357,33 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void theQueueNamesTheCurrentPageWhenPaginationIsShown() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 2)).thenReturn(new AccessRequests.QueuePage(List.of(), true, true));
+
+        assertThat(page(QUEUE + "?page=2"))
+                .contains("Page 2",
+                        "href=\"" + QUEUE + "?page=1\">Previous page</a>",
+                        "href=\"" + QUEUE + "?page=3\">Next page</a>");
+    }
+
+    @Test
+    void theLastQueuePageStillNamesItsPage() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 4)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        assertThat(page(QUEUE + "?page=4")).contains("Page 4").doesNotContain("Next page");
+    }
+
+    @Test
+    void aQueueThatFitsOnOnePageKeepsTheCompactLayout() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        assertThat(page(QUEUE)).doesNotContain("Page 1", "Review queue pages");
+    }
+
+    @Test
     void anEmptyLaterQueuePageLinksDirectlyBackToTheFirstPage() throws Exception {
         var reviewer = signIn("reviewer");
         when(requests.queue(reviewer, ORG, 6)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));

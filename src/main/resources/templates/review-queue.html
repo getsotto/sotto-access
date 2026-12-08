@@ -26,6 +26,7 @@
         </li>
     </ul>
     <nav aria-label="Review queue pages" th:if="${page > 1 or queue.hasNext}">
+        <span th:text="|Page ${page}|"></span>
         <a th:if="${page > 1}" th:href="@{/orgs/{org}/reviews(org=${org},page=${page - 1})}">Previous page</a>
         <a th:if="${queue.hasNext}" th:href="@{/orgs/{org}/reviews(org=${org},page=${page + 1})}">Next page</a>
     </nav>
