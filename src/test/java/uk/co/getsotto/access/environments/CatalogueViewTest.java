@@ -304,8 +304,10 @@ class CatalogueViewTest {
     void associatesTheMessageWithOnlyTheRejectedField(String environment, String label, int httpStatus,
             String field, String description, String message) throws Exception {
         var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .characterEncoding(StandardCharsets.UTF_8)
                         .param("environment", environment).param("label", label))
-                .andExpect(status().is(httpStatus)).andReturn().getResponse().getContentAsString();
+                .andExpect(status().is(httpStatus)).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
 
         assertThat(html).contains("<p id=\"publication-error\" role=\"alert\">" + message + "</p>", "id=\"label-help\"");
         assertThat(input(html, "environment")).contains("value=\"" + environment + "\"");
@@ -315,12 +317,28 @@ class CatalogueViewTest {
                 .doesNotContain("aria-invalid=", "publication-error");
     }
 
+    @Test
+    void countsTheCharactersToRemoveInCodePointsAndKeepsTheLabelEditable() throws Exception {
+        String label = "x".repeat(122) + "\uD83C\uDF31";
+
+        var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "env").param("label", label))
+                .andExpect(status().isBadRequest()).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(html).contains("<p id=\"publication-error\" role=\"alert\">"
+                + "Shorten the label by 3 characters to fit the 120-character limit.</p>");
+        assertThat(input(html, "label")).contains("value=\"" + "x".repeat(122),
+                "aria-invalid=\"true\"", "aria-describedby=\"publication-error label-help\"");
+        assertThat(input(html, "environment")).doesNotContain("aria-invalid=");
+    }
+
     private static Stream<Arguments> rejectedInputs() {
         return Stream.of(
                 Arguments.of("invalid id", "Payments", 400, "environment", "publication-error",
                         ENVIRONMENT_ERROR),
                 Arguments.of("env", "x".repeat(121), 400, "label", "publication-error label-help",
-                        "Enter a display label of 1 to 120 characters on one line."),
+                        "Shorten the label by 1 character to fit the 120-character limit."),
                 Arguments.of("missing", "Payments", 400, "environment", "publication-error",
                         "Sotto could not find that environment in this organisation."),
                 Arguments.of("published", "Payments", 409, "environment", "publication-error",

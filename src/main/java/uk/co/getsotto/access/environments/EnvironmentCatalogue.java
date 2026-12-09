@@ -139,12 +139,20 @@ public class EnvironmentCatalogue {
                 member.issuer(), member.org(), environment);
     }
 
+    private static final int LABEL_CODE_POINT_LIMIT = 120;
+
     private static String validateLabel(String supplied) {
         String label = supplied == null ? "" : supplied.strip();
         if (label.isEmpty() || label.codePoints().allMatch(Character::isSpaceChar)
-                || label.codePointCount(0, label.length()) > 120
                 || supplied.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029)) {
             throw new InvalidInput(Input.LABEL, "Enter a display label of 1 to 120 characters on one line.");
+        }
+        int length = label.codePointCount(0, label.length());
+        if (length > LABEL_CODE_POINT_LIMIT) {
+            int excess = length - LABEL_CODE_POINT_LIMIT;
+            throw new InvalidInput(Input.LABEL, "Shorten the label by " + excess
+                    + (excess == 1 ? " character" : " characters")
+                    + " to fit the 120-character limit.");
         }
         return label;
     }
