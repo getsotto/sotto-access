@@ -38,7 +38,7 @@ class AccessRequests {
     record Request(String label, String requester, String reason, String state) {}
     record Event(String state, String actor, Instant at, String closureReason) {}
     record Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl,
-                  URI membersUrl, Eligibility eligibility, String org) {
+                  URI membersUrl, Eligibility eligibility, String org, String environment) {
         public boolean canReview() { return !mine && eligibility.review() && request.state().equals("Pending"); }
         public boolean canWithdraw() { return mine && eligibility.withdrawOwn() && Action.WITHDRAW.accepts(request.state()); }
         public boolean canReviewNext() {
@@ -251,7 +251,7 @@ class AccessRequests {
             var history = db.query("SELECT state, actor_id, recorded_at, closure_reason FROM request_history WHERE request_id = ? ORDER BY id",
                     (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant(), rs.getString(4)), id);
             return new Detail(request, history, mine, viewer.needsReviewer() && request.state().equals("Pending"),
-                    organisation.resolve("environments/" + ref.env()), organisation.resolve("members"), policy, ref.org());
+                    organisation.resolve("environments/" + ref.env()), organisation.resolve("members"), policy, ref.org(), ref.env());
         });
     }
 }

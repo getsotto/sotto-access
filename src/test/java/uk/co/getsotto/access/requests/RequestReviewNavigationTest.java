@@ -765,7 +765,7 @@ class RequestReviewNavigationTest {
                 new AccessRequests.Event("Approved", "reviewer", approved, null));
         when(requests.detail(requester, id)).thenReturn(new AccessRequests.Detail(
                 new AccessRequests.Request("Payments", "requester", null, "Approved"), events, true, false,
-                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG));
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env"));
 
         assertThat(page(history)).contains("datetime=\"" + submitted + "\"", "9 Dec 2026, 00:15 UTC",
                 "datetime=\"" + approved + "\"", "9 Dec 2026, 00:45 UTC",
@@ -782,6 +782,49 @@ class RequestReviewNavigationTest {
         assertThat(page(history)).doesNotContain("Review queue", QUEUE);
         mvc.perform(get(QUEUE)).andExpect(status().isForbidden());
         mvc.perform(get(NEXT_REVIEW)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void requesterCanReopenPublishedEnvironmentFromWithdrawnRequestAfterLabelChange() throws Exception {
+        var requester = signIn("requester");
+        var envId = "payments-env";
+        var withdrawn = new AccessRequests.Detail(
+                new AccessRequests.Request("Payments demo", "requester", null, "Withdrawn"),
+                List.of(
+                        new AccessRequests.Event("Pending", "requester", Instant.EPOCH, null),
+                        new AccessRequests.Event("Withdrawn", "requester", Instant.EPOCH.plusSeconds(60), null)),
+                true, false, ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, envId);
+        when(requests.detail(requester, id)).thenReturn(withdrawn);
+        when(requests.inspect(requester, ORG, envId)).thenReturn(
+                new AccessRequests.Page("Ledger sandbox", null, false, true, ENVIRONMENT, MEMBERS, null, true));
+
+        var rendered = page(history);
+        assertThat(rendered).contains("<h1>Payments demo</h1>", "<dd>Withdrawn</dd>");
+        var environmentPath = link(rendered, "Open published environment");
+        assertThat(environmentPath).isEqualTo("/orgs/" + ORG + "/environments/" + envId);
+
+        var environmentPage = page(environmentPath);
+        assertThat(environmentPage).contains(
+                "<h1>Ledger sandbox</h1>",
+                "action=\"/orgs/" + ORG + "/environments/" + envId + "/requests\"",
+                "Request access for myself");
+        verify(requests, never()).submit(requester, ORG, envId, null);
+        verify(requests, never()).submit(requester, ORG, envId, "");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "Pending, true",
+            "Approved, true",
+            "Declined, true",
+            "Fulfilled, true",
+            "Withdrawn, false"
+    })
+    void publishedEnvironmentLinkIsOnlyShownForOwnWithdrawnRequests(String state, boolean mine) throws Exception {
+        var actor = signIn(mine ? "requester" : "reviewer");
+        when(requests.detail(actor, id)).thenReturn(detail("Payments", state, mine));
+
+        assertThat(page(history)).doesNotContain("Open published environment");
     }
 
     private static RuntimeException outage(boolean databaseOutage) {
@@ -807,7 +850,7 @@ class RequestReviewNavigationTest {
     private static AccessRequests.Detail detail(String label, String state, boolean mine) {
         return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
                 List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null)), mine, false,
-                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG);
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env");
     }
 
     private String page(String path) throws Exception {

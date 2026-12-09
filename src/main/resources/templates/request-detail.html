@@ -43,6 +43,11 @@
                     ? @{/orgs/{org}/environments(org=${detail.org},page=${page})}
                     : @{/orgs/{org}/environments(org=${detail.org})}">Requestable environments</a>
     </p>
+    <p th:if="${detail.mine and detail.request.state == 'Withdrawn'}">
+        <a th:href="${page > 1}
+                    ? @{/orgs/{org}/environments/{environment}(org=${detail.org},environment=${detail.environment},page=${page})}
+                    : @{/orgs/{org}/environments/{environment}(org=${detail.org},environment=${detail.environment})}">Open published environment</a>
+    </p>
     <section th:if="${detail.request.state == 'Approved'}">
         <h2>Awaiting grant in Sotto</h2>
         <p>An organisation admin or owner with the environment key can share it with the requester in Sotto.</p>
