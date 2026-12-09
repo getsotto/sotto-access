@@ -203,6 +203,85 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void acceptsReasonWithExactly500CharactersIncludingLineBreak() throws Exception {
+        // Test case from issue: 498 ASCII chars + CRLF + 1 char = 500 code points
+        String reason = "a".repeat(498) + "\r\n" + "b";
+        assertThat(reason.codePointCount(0, reason.length())).isEqualTo(501); // Browser submits as 501
+        assertThat(reason.replace("\r\n", "\n").codePointCount(0, reason.replace("\r\n", "\n").length())).isEqualTo(500); // Normalized to 500
+        
+        // Should be accepted after normalization
+        var result = requests.submit(actor, org, "env", reason);
+        assertThat(result.problem()).isNull();
+        assertThat(result.open()).isNotNull();
+        
+        // Verify line break is preserved in storage
+        var detail = requests.detail(actor, result.open().id());
+        assertThat(detail.request().reason()).isEqualTo(reason);
+    }
+
+    @Test
+    void rejectsReasonWith501CharactersIncludingLineBreak() throws Exception {
+        // Test case: 499 ASCII chars + CRLF + 1 char = 501 code points
+        String reason = "a".repeat(499) + "\r\n" + "b";
+        assertThat(reason.codePointCount(0, reason.length())).isEqualTo(502); // Browser submits as 502
+        assertThat(reason.replace("\r\n", "\n").codePointCount(0, reason.replace("\r\n", "\n").length())).isEqualTo(501); // Normalized to 501
+        
+        // Should be rejected
+        var result = requests.submit(actor, org, "env", reason);
+        assertThat(result.problem()).isEqualTo("Use up to 500 characters of plain text for the reason.");
+        assertThat(result.open()).isNull();
+    }
+
+    @Test
+    void acceptsReasonWithExactly500CharactersIncludingLF() throws Exception {
+        // Test case: 499 ASCII chars + LF + 1 char = 500 code points
+        String reason = "a".repeat(499) + "\n" + "b";
+        assertThat(reason.codePointCount(0, reason.length())).isEqualTo(500);
+        
+        // Should be accepted
+        var result = requests.submit(actor, org, "env", reason);
+        assertThat(result.problem()).isNull();
+        assertThat(result.open()).isNotNull();
+        
+        // Verify line break is preserved in storage
+        var detail = requests.detail(actor, result.open().id());
+        assertThat(detail.request().reason()).isEqualTo(reason);
+    }
+
+    @Test
+    void preservesEmojiCountWithLineBreaks() throws Exception {
+        // Test case with emoji and line break (similar to existing test)
+        String reason = "a".repeat(498) + "\r\n" + "😊";
+        // The emoji is 2 code points, but after normalization: 498 + 1 (for CRLF->LF) + 2 = 501
+        assertThat(reason.codePointCount(0, reason.length())).isEqualTo(501);
+        assertThat(reason.replace("\r\n", "\n").codePointCount(0, reason.replace("\r\n", "\n").length())).isEqualTo(500);
+        
+        // Should be accepted after normalization
+        var result = requests.submit(actor, org, "env", reason);
+        assertThat(result.problem()).isNull();
+        assertThat(result.open()).isNotNull();
+        
+        // Verify content is preserved
+        var detail = requests.detail(actor, result.open().id());
+        assertThat(detail.request().reason()).isEqualTo(reason);
+    }
+
+    @Test
+    void rejectsReasonWith501CharactersIncludingEmojiAndLineBreak() throws Exception {
+        // Test case: 499 ASCII chars + CRLF + 1 emoji = 502 code points
+        String reason = "a".repeat(499) + "\r\n" + "😊";
+        // The emoji is 2 code points, but after normalization: 499 + 1 (for CRLF->LF) + 2 = 502
+        assertThat(reason.codePointCount(0, reason.length())).isEqualTo(502);
+        assertThat(reason.replace("\r\n", "\n").codePointCount(0, reason.replace("\r\n", "\n").length())).isEqualTo(501);
+        
+        // Should be rejected
+        var result = requests.submit(actor, org, "env", reason);
+        assertThat(result.problem()).isEqualTo("Use up to 500 characters of plain text for the reason.");
+        assertThat(result.open()).isNull();
+    }r.class, org)).isZero();
+    }
+
+    @Test
     void enforcesReasonLimitsAndViewerScope() throws Exception {
         for (String bad : new String[]{"x".repeat(501), "nul\0byte"}) {
             assertThat(requests.submit(actor, org, "env", bad).problem()).isNotBlank();
