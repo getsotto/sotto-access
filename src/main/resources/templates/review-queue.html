@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title th:text="${awaitingGrant ? 'Awaiting grant · Sotto Access' : 'Review queue · Sotto Access'}"></title>
+    <title th:text="${awaitingGrant ? 'Awaiting grant · ' + org + ' · Sotto Access' : 'Review queue · ' + org + ' · Sotto Access'}"></title>
     <link rel="stylesheet" href="/css/access.css">
     <script th:unless="${queue.entries.isEmpty()}" src="/js/request-history-time.js" defer></script>
 </head>
@@ -13,6 +13,7 @@
                queuePath=${awaitingGrant ? awaitingPath : pendingPath}">
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
     <h1 th:text="${awaitingGrant ? 'Awaiting grant' : 'Review queue'}"></h1>
+    <p>Organisation: <span th:text="${org}"></span></p>
     <nav aria-label="Request queues">
         <a th:href="${pendingPath}" th:aria-current="${awaitingGrant ? null : 'page'}">Pending requests</a>
         <a th:href="${awaitingPath}" th:aria-current="${awaitingGrant ? 'page' : null}">Awaiting grant</a>

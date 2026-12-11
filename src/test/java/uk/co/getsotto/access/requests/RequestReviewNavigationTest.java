@@ -325,7 +325,8 @@ class RequestReviewNavigationTest {
         var html = mvc.perform(get(QUEUE + "?page=2"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("<title>Review queue · Sotto Access</title>", "<h1>Review queue</h1>",
+        assertThat(html).contains("<title>Review queue · test-org · Sotto Access</title>", "<h1>Review queue</h1>",
+                "Organisation: <span>test-org</span>",
                 unavailableMessage(databaseOutage), "<a href=\"\">Retry this page</a>");
     }
 
@@ -533,6 +534,23 @@ class RequestReviewNavigationTest {
         var pending = page(QUEUE);
         assertThat(link(pending, "Awaiting grant")).isEqualTo(AWAITING_GRANT);
         assertThat(pending).contains("href=\"" + QUEUE + "\" aria-current=\"page\">Pending requests</a>");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"orchard, false", "quayside, false", "orchard, true", "quayside, true"})
+    void reviewQueueNamesTheRequestedOrganisationInTitleAndOnPage(String org, boolean awaitingGrant) throws Exception {
+        var reviewer = signIn("reviewer");
+        var queuePage = new AccessRequests.QueuePage(List.of(), false, true);
+        when(requests.queue(reviewer, org, 1)).thenReturn(queuePage);
+        when(requests.awaitingGrant(reviewer, org, 1)).thenReturn(queuePage);
+
+        var path = "/orgs/" + org + "/reviews" + (awaitingGrant ? "/awaiting-grant" : "");
+        var rendered = page(path);
+        var heading = awaitingGrant ? "Awaiting grant" : "Review queue";
+        assertThat(rendered).contains(
+                "<title>" + heading + " · " + org + " · Sotto Access</title>",
+                "<h1>" + heading + "</h1>",
+                "Organisation: <span>" + org + "</span>");
     }
 
     @ParameterizedTest

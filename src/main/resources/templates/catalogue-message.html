@@ -3,12 +3,13 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title th:text="|${heading} · Sotto Access|"></title>
+    <title th:text="${org != null} ? |${heading} · ${org} · Sotto Access| : |${heading} · Sotto Access|"></title>
     <link rel="stylesheet" href="/css/access.css">
 </head>
 <body>
 <main>
     <h1 th:text="${heading}"></h1>
+    <p th:if="${org != null}">Organisation: <span th:text="${org}"></span></p>
     <p th:text="${message}"></p>
     <p th:if="${retryRead}"><a href="">Retry this page</a></p>
     <p th:if="${returnPath}"><a th:href="@{${returnPath}}" th:text="${returnLabel}"></a></p>

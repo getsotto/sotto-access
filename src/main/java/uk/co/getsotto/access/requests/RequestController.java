@@ -262,6 +262,8 @@ class RequestController {
     private String message(HttpServletRequest request, HttpServletResponse response, Model model,
             int status, String message) {
         var route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        var vars = (Map<?, ?>) request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+        var org = vars == null ? null : vars.get("org");
         var heading = switch (route) {
             case QUEUE, NEXT_REVIEW -> "Review queue";
             case AWAITING_GRANT -> "Awaiting grant";
@@ -271,6 +273,9 @@ class RequestController {
         };
         response.setStatus(status);
         model.addAttribute("heading", heading);
+        if (org != null && (QUEUE.equals(route) || NEXT_REVIEW.equals(route) || AWAITING_GRANT.equals(route))) {
+            model.addAttribute("org", String.valueOf(org));
+        }
         model.addAttribute("message", message);
         return "catalogue-message";
     }
