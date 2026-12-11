@@ -6,6 +6,7 @@
     <title th:text="|${page.label} · Sotto Access|"></title>
     <link rel="stylesheet" href="/css/access.css">
     <script src="/js/request-link.js" defer></script>
+    <script src="/js/request-reason.js" defer></script>
 </head>
 <body>
 <main>
@@ -33,6 +34,7 @@
         <textarea id="reason" name="reason" rows="3"
                   th:aria-describedby="${hasReasonError ? 'reason-error reason-help' : 'reason-help'}"
                   th:aria-invalid="${hasReasonError ? 'true' : null}" th:text="${reason}"></textarea>
+        <small id="reason-count" role="status" data-limit="500" hidden></small>
         <button type="submit">Request access for myself</button>
     </form>
     <p>Share the address of the <a th:href="@{/orgs/{org}/environments/{environment}(org=${org},environment=${environment})}">published environment</a>
