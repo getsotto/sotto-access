@@ -10,6 +10,10 @@
     <main>
         <h1>Sotto Access</h1>
         <p>Request and review access to Sotto environments.</p>
+        <p th:unless="${registered}">
+            Sotto sign-in has not been enabled for this installation.
+            <a href="https://github.com/getsotto/sotto-access#connect-a-self-hosted-sotto-issuer">Set up a Sotto issuer</a>.
+        </p>
         <a th:if="${registered and subject == null}" href="/oauth2/authorization/sotto">Sign in with Sotto</a>
         <div th:if="${subject != null}">
             <p>Signed in as <span th:text="${subject}"></span> on <span th:text="${issuer}"></span>.</p>

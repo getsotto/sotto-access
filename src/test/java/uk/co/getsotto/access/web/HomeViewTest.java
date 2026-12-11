@@ -23,6 +23,10 @@ class HomeViewTest {
 
     @BeforeEach
     void configureViews() {
+        mvc = homeMvc(true);
+    }
+
+    private MockMvc homeMvc(boolean registered) {
         var templates = new ClassLoaderTemplateResolver();
         templates.setPrefix("templates/");
         templates.setSuffix(".html");
@@ -30,11 +34,12 @@ class HomeViewTest {
         engine.setTemplateResolver(templates);
         var views = new ThymeleafViewResolver();
         views.setTemplateEngine(engine);
-        mvc = MockMvcBuilders.standaloneSetup(new HomeController(true))
+        var configured = MockMvcBuilders.standaloneSetup(new HomeController(registered))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setViewResolvers(views)
                 .build();
-        views.setApplicationContext(mvc.getDispatcherServlet().getWebApplicationContext());
+        views.setApplicationContext(configured.getDispatcherServlet().getWebApplicationContext());
+        return configured;
     }
 
     @AfterEach
@@ -49,13 +54,22 @@ class HomeViewTest {
                 UsernamePasswordAuthenticationToken.authenticated(member, null, List.of()));
 
         assertThat(home()).contains("To request access, open the published link for the environment you need.",
-                "Ask a teammate in your organisation to share it if you do not have it.", member.userId(), "Sign out");
+                "Ask a teammate in your organisation to share it if you do not have it.", member.userId(), "Sign out")
+                .doesNotContain("Sotto sign-in has not been enabled");
     }
 
     @Test
     void signedOutVisitorsCanSignInWhenSottoIsRegistered() throws Exception {
         assertThat(home()).contains("href=\"/oauth2/authorization/sotto\">Sign in with Sotto</a>")
-                .doesNotContain("Ask a teammate in your organisation", "Sign out");
+                .doesNotContain("Ask a teammate in your organisation", "Sign out", "Sotto sign-in has not been enabled");
+    }
+
+    @Test
+    void freshInstallationsExplainHowToEnableSottoSignIn() throws Exception {
+        mvc = homeMvc(false);
+        assertThat(home()).contains("Sotto sign-in has not been enabled for this installation.",
+                        "https://github.com/getsotto/sotto-access#connect-a-self-hosted-sotto-issuer")
+                .doesNotContain("/oauth2/authorization/sotto", "Sign out");
     }
 
     private String home() throws Exception {
