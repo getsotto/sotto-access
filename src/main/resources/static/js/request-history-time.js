@@ -2,7 +2,7 @@ const timeZoneControl = document.getElementById("request-time-zone");
 const localTimeToggle = timeZoneControl.querySelector("input");
 
 try {
-    const format = new Intl.DateTimeFormat("en-GB", {
+    const formatOptions = {
         day: "numeric",
         month: "short",
         year: "numeric",
@@ -10,17 +10,21 @@ try {
         minute: "2-digit",
         hourCycle: "h23",
         timeZoneName: "shortOffset"
-    });
+    };
+    const localTimeFormat = () => new Intl.DateTimeFormat("en-GB", formatOptions);
+    const initialFormat = localTimeFormat();
     const displays = Array.from(document.querySelectorAll("main time[datetime]"), (element) => {
         // Instant can include more fractional digits than the browser Date format.
         const instant = new Date(element.dateTime.replace(/(\.\d{3})\d+Z$/, "$1Z"));
-        return { element, utc: element.textContent, local: format.format(instant) };
+        initialFormat.format(instant);
+        return { element, utc: element.textContent, instant };
     });
 
     const preferenceKey = "sotto.access.requestTimes.local";
     const renderTimes = () => {
-        for (const { element, utc, local } of displays) {
-            element.textContent = localTimeToggle.checked ? local : utc;
+        const format = localTimeToggle.checked ? localTimeFormat() : null;
+        for (const { element, utc, instant } of displays) {
+            element.textContent = format === null ? utc : format.format(instant);
         }
     };
     const restorePreference = () => {

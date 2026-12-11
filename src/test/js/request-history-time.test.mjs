@@ -9,6 +9,7 @@ const submitted = "2026-12-09T00:15:00.123456Z";
 const approved = "2026-12-09T00:45:00Z";
 const utc = ["9 Dec 2026, 00:15 UTC", "9 Dec 2026, 00:15 UTC", "9 Dec 2026, 00:45 UTC"];
 const local = ["8 Dec 2026, 16:15 GMT-8", "8 Dec 2026, 16:15 GMT-8", "8 Dec 2026, 16:45 GMT-8"];
+const london = ["9 Dec 2026, 00:15 GMT+0", "9 Dec 2026, 00:15 GMT+0", "9 Dec 2026, 00:45 GMT+0"];
 const instants = [submitted, submitted, approved];
 
 function sessionStorage() {
@@ -21,6 +22,7 @@ function sessionStorage() {
 
 function requestTimeView(storage = sessionStorage()) {
     const times = instants.map((dateTime, index) => ({ dateTime, textContent: utc[index] }));
+    let timeZone = "America/Los_Angeles";
     let change;
     let pageShow;
     const toggle = {
@@ -61,7 +63,7 @@ function requestTimeView(storage = sessionStorage()) {
         Intl: {
             DateTimeFormat: function (locale, options) {
                 assert.equal(options.timeZone, undefined);
-                return new Intl.DateTimeFormat(locale, { ...options, timeZone: "America/Los_Angeles" });
+                return new Intl.DateTimeFormat(locale, { ...options, timeZone });
             }
         }
     }, { filename: script.pathname });
@@ -71,6 +73,9 @@ function requestTimeView(storage = sessionStorage()) {
         toggle,
         times,
         text: () => times.map((time) => time.textContent),
+        setTimeZone(value) {
+            timeZone = value;
+        },
         chooseLocalTime(checked) {
             toggle.checked = checked;
             change();
@@ -94,6 +99,18 @@ test("local time can cross midnight and switch back without changing the saved i
     view.chooseLocalTime(false);
     assert.deepEqual(view.text(), utc);
     assert.deepEqual(view.times.map((time) => time.dateTime), instants);
+});
+
+test("selecting local time again uses the browser's current time zone", () => {
+    const view = requestTimeView();
+    view.chooseLocalTime(true);
+    assert.deepEqual(view.text(), local);
+
+    view.setTimeZone("Europe/London");
+    view.chooseLocalTime(false);
+    assert.deepEqual(view.text(), utc);
+    view.chooseLocalTime(true);
+    assert.deepEqual(view.text(), london);
 });
 
 test("the choice follows a tab between views, including a return to a cached page", () => {
