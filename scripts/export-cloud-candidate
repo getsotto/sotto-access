@@ -6,8 +6,13 @@ if (( $# != 2 )); then
     exit 2
 fi
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 output=$2
+if [[ -e "$output" || -L "$output" ]]; then
+    printf 'Output destination already exists: %s. Specify a new directory.\n' "$output" >&2
+    exit 1
+fi
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 access_revision=$(git -C "$root" rev-parse HEAD)
 contract=contracts/sotto/cloud
 if ! git -C "$root" diff --quiet "$access_revision" -- "$contract"; then
@@ -25,6 +30,7 @@ fi
 
 sotto_revision=$(git -C "$root" show "$access_revision:$contract/revision")
 contract_digest=$(git -C "$root" show "$access_revision:$contract/v1.openapi.yaml" | shasum -a 256 | cut -d ' ' -f 1)
+# Claim the directory even if another export started after the preflight check.
 mkdir -- "$output"
 output=$(CDPATH='' cd -- "$output" && pwd -P)
 trap 'rm -rf -- "$output"' EXIT
