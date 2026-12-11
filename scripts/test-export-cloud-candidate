@@ -26,6 +26,11 @@ Path("docker-called").touch()
 args = sys.argv[1:]
 image = os.environ["SOTTO_FIXTURE_IMAGE"]
 if args[:3] == ["image", "inspect", "--format"]:
+    occupied = os.environ.get("SOTTO_FIXTURE_OCCUPY_DESTINATION")
+    if occupied and args[3] == "{{.Id}}":
+        destination = Path(occupied)
+        destination.mkdir()
+        (destination / "existing.txt").write_bytes(b"keep me")
     print({
         "{{.Id}}": image,
         "{{.Os}}/{{.Architecture}}": "linux/arm64",
@@ -64,11 +69,12 @@ class CloudCandidateExportTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.checkout, text=True).strip()
 
-    def export(self):
+    def export(self, **fixture_env):
         return subprocess.run(
             ["scripts/export-cloud-candidate", "fixture", self.candidate.name], cwd=self.checkout,
             env={**os.environ, "CDPATH": ".", "PATH": f"{self.checkout}{os.pathsep}{os.environ['PATH']}",
-                 "SOTTO_FIXTURE_REVISION": self.revision, "SOTTO_FIXTURE_IMAGE": IMAGE_ID},
+                 "SOTTO_FIXTURE_REVISION": self.revision, "SOTTO_FIXTURE_IMAGE": IMAGE_ID,
+                 **fixture_env},
             capture_output=True, text=True,
         )
 
@@ -84,6 +90,34 @@ class CloudCandidateExportTest(unittest.TestCase):
             "platform": "linux/arm64",
         })
         self.assertEqual(gzip.decompress((self.candidate / "access-image.tar.gz").read_bytes()), ARCHIVE)
+
+    def assert_destination_rejected(self):
+        result = self.export()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(self.candidate.name, result.stderr)
+        self.assertIn("new directory", result.stderr)
+        self.assertFalse((self.checkout / "docker-called").exists())
+
+    def test_rejects_an_existing_directory_before_calling_docker(self):
+        self.candidate.mkdir()
+        existing = self.candidate / "existing.txt"
+        existing.write_bytes(b"keep me")
+        self.assert_destination_rejected()
+        self.assertEqual(list(self.candidate.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"keep me")
+
+    def test_rejects_an_existing_file_before_calling_docker(self):
+        self.candidate.write_bytes(b"keep me")
+        self.assert_destination_rejected()
+        self.assertEqual(self.candidate.read_bytes(), b"keep me")
+
+    def test_destination_created_during_image_inspection_is_preserved(self):
+        result = self.export(SOTTO_FIXTURE_OCCUPY_DESTINATION=self.candidate.name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(self.candidate.name, result.stderr)
+        existing = self.candidate / "existing.txt"
+        self.assertEqual(list(self.candidate.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"keep me")
 
     def assert_contract_change_rejected(self):
         result = self.export()
