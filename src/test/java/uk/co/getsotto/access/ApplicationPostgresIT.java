@@ -6,11 +6,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
+import java.security.spec.ECGenParameterSpec;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterAll;
@@ -89,6 +92,36 @@ class ApplicationPostgresIT {
                 assertThat(rows.next()).isTrue();
                 assertThat(rows.getString("installed_by")).isEqualTo(USER);
             }
+        }
+    }
+
+    @Test
+    void registeredApplicationServesTheRequestReasonScript(@TempDir Path keys) throws Exception {
+        var generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        var keyPair = generator.generateKeyPair();
+        var privateKey = Files.writeString(keys.resolve("private.pem"),
+                Base64.getEncoder().encodeToString(keyPair.getPrivate().getEncoded()));
+        var publicKey = Files.writeString(keys.resolve("public.pem"),
+                Base64.getEncoder().encodeToString(keyPair.getPublic().getEncoded()));
+
+        try (var application = start(ACCESS_DATABASE,
+                    "--access.sotto.enabled=true",
+                    "--access.sotto.issuer=https://sotto.example.test/integrations/access/oidc",
+                    "--access.sotto.callback=https://access.example.test/login/oauth2/code/sotto",
+                    "--access.sotto.client-id=fixture-access",
+                    "--access.sotto.private-key=" + privateKey,
+                    "--access.sotto.public-key=" + publicKey);
+                var client = HttpClient.newHttpClient()) {
+            int port = ((WebServerApplicationContext) application).getWebServer().getPort();
+            URI origin = URI.create("http://127.0.0.1:" + port);
+
+            var script = get(client, origin.resolve("/js/request-reason.js"));
+            assertThat(script.statusCode()).isEqualTo(200);
+            assertThat(script.headers().firstValue("Content-Type")).hasValueSatisfying(
+                    value -> assertThat(value).contains("javascript"));
+            assertThat(script.body()).contains("reason-count");
+            assertThat(get(client, origin.resolve("/js/unlisted.js")).statusCode()).isEqualTo(401);
         }
     }
 
