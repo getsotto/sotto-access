@@ -10,6 +10,7 @@
 <main>
     <h1>Edit environment label</h1>
     <p>Requests already submitted keep the label they were submitted with.</p>
+    <p>Sotto environment ID: <span id="environment-id" th:text="${environment}"></span></p>
     <p id="label-error" th:if="${problem}" role="alert" th:text="${problem}"></p>
     <form method="post" th:action="@{${navigation.path('/orgs/{org}/environments/{env}/edit-label', org, environment)}}"
           class="publication">

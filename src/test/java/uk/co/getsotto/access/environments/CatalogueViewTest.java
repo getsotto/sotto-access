@@ -335,6 +335,26 @@ class CatalogueViewTest {
     }
 
     @Test
+    void editFormsForSameLabelShowTheMatchingEnvironmentId() throws Exception {
+        var entries = List.of(new EnvironmentCatalogue.Environment("payments-test", "Payments"),
+                new EnvironmentCatalogue.Environment("payments-live", "Payments"));
+        doReturn(new EnvironmentCatalogue.Page(entries, true, false, true)).when(catalogue).list(owner, ORG, 1, "");
+        for (var entry : entries) {
+            doReturn(new EnvironmentCatalogue.PublishedLabel(entry.label(), 1))
+                    .when(catalogue).labelForEdit(owner, ORG, entry.id());
+        }
+
+        for (var entry : entries) {
+            var path = CATALOGUE + "/" + entry.id() + "/edit-label";
+            var form = mvc.perform(get(path)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(form)
+                    .contains("action=\"" + path + "\"")
+                    .contains("<span id=\"environment-id\">" + entry.id() + "</span>");
+        }
+    }
+
+    @Test
     void editLabelOpensAFormWithTheCurrentLabelVersionAndCatalogueSearch() throws Exception {
         var entry = new EnvironmentCatalogue.Environment("staging", "Payments & <staging>");
         doReturn(new EnvironmentCatalogue.Page(List.of(entry), true, false, true)).when(catalogue).list(owner, ORG, 2, "staging + QA");
@@ -351,6 +371,7 @@ class CatalogueViewTest {
         var form = mvc.perform(get(URI.create(path))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(form).contains("<h1>Edit environment label</h1>", "action=\"" + CATALOGUE + "/staging/edit-label" + htmlQuery + "\"",
                 "href=\"" + CATALOGUE + htmlQuery + "\">Cancel</a>");
+        assertThat(form).contains("<span id=\"environment-id\">staging</span>");
         assertThat(input(form, "label")).contains("value=\"Payments &amp; &lt;staging&gt;\"");
         assertThat(input(form, "version")).contains("type=\"hidden\"", "value=\"7\"");
     }
@@ -432,6 +453,7 @@ class CatalogueViewTest {
                 .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
         assertThat(html).contains("<p id=\"label-error\" role=\"alert\">",
                 "Enter a display label of 1 to 120 characters on one line. Remove 1 character.");
+        assertThat(html).contains("<span id=\"environment-id\">staging</span>");
         assertThat(input(html, "label")).contains("value=\"" + draft + "\"", "aria-invalid=\"true\"",
                 "aria-describedby=\"label-error label-help\"");
         assertThat(input(html, "version")).contains("value=\"7\"");
@@ -448,6 +470,7 @@ class CatalogueViewTest {
                 .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
         assertThat(html).contains("The publication changed while you were editing.",
                 "action=\"" + CATALOGUE + "/staging/edit-label?page=2&amp;q=staging%20%2B%20QA\"").doesNotContain("Conflicting draft");
+        assertThat(html).contains("<span id=\"environment-id\">staging</span>");
         assertThat(input(html, "label")).contains("value=\"Corrected label\"").doesNotContain("aria-invalid");
         assertThat(input(html, "version")).contains("value=\"8\"");
     }
