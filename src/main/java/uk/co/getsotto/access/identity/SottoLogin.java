@@ -112,7 +112,8 @@ class SottoLogin {
         var sessions = new HttpSessionSecurityContextRepository();
         http.authorizeHttpRequests(routes -> routes
                 .requestMatchers("/access/setup", "/access/setup/retry", "/access/setup/results/{id}",
-                        "/js/access-setup.js", "/js/request-link.js", "/js/request-history-time.js").permitAll()
+                        "/js/access-setup.js", "/js/request-link.js", "/js/request-history-time.js",
+                        "/js/request-reason.js").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/orgs/{org}/connection",
                         "/orgs/{org}/environments", "/orgs/{org}/environments/{env}", "/orgs/{org}/environments/{env}/unpublish",
                         "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/reviews", "/orgs/{org}/reviews/next",
