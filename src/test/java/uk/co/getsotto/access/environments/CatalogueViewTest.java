@@ -356,6 +356,28 @@ class CatalogueViewTest {
     }
 
     @Test
+    void theLabelEditorNamesTheEnvironmentItRenames() throws Exception {
+        // Two environments, one label. The form has to say which one it saves.
+        var test = new EnvironmentCatalogue.Environment("payments-test", "Payments");
+        var live = new EnvironmentCatalogue.Environment("payments-live", "Payments");
+        doReturn(new EnvironmentCatalogue.Page(List.of(live, test), false, false, true))
+                .when(catalogue).list(owner, ORG, 1, "");
+        doReturn(new EnvironmentCatalogue.PublishedLabel("Payments", 4))
+                .when(catalogue).labelForEdit(owner, ORG, "payments-test");
+        doReturn(new EnvironmentCatalogue.PublishedLabel("Payments", 4))
+                .when(catalogue).labelForEdit(owner, ORG, "payments-live");
+
+        for (var id : List.of("payments-test", "payments-live")) {
+            var html = mvc.perform(get(CATALOGUE + "/" + id + "/edit-label"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertThat(html).contains("id=\"environment-id\"", ">" + id + "</code>",
+                    "action=\"" + CATALOGUE + "/" + id + "/edit-label\"");
+            var other = id.equals("payments-test") ? "payments-live" : "payments-test";
+            assertThat(html).doesNotContain(">" + other + "</code>");
+        }
+    }
+
+    @Test
     void savedLabelAndNewPublicationKeepTheCatalogueSearch() throws Exception {
         when(membership.ownsEnvironment("staging")).thenReturn(true);
         var query = "?page=2&q=staging%20%2B%20QA";
