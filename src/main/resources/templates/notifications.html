@@ -34,9 +34,9 @@
         <label th:unless="${inbox.notices.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
         <ul th:unless="${inbox.notices.isEmpty()}">
             <li th:each="notice : ${inbox.notices}">
-                <a th:href="@{/requests/{id}(id=${notice.request})}"
-                   th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></a>
-                · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+                <a th:href="@{/requests/{id}(id=${notice.request})}"><span
+                   th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></span>
+                    · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></a>
             </li>
         </ul>
         <nav aria-label="Notification pages" th:if="${inbox.enabled and (page > 1 or inbox.hasNext)}">
