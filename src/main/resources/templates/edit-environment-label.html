@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Edit environment label · Sotto Access</title>
     <link rel="stylesheet" href="/css/access.css">
+    <script src="/js/environment-label.js" defer></script>
 </head>
 <body>
 <main>
@@ -15,11 +16,12 @@
           class="publication">
         <input type="hidden" name="version" th:value="${version}">
         <label>Member-visible label
-            <input name="label" required th:value="${label}"
+            <input id="label" name="label" required th:value="${label}"
                    th:aria-invalid="${invalidLabel == true ? 'true' : null}"
                    th:aria-describedby="${invalidLabel == true ? 'label-error label-help' : 'label-help'}">
         </label>
         <small id="label-help">Choose a label members can recognise, up to 120 characters.</small>
+        <small id="label-count" role="status" data-limit="120" hidden></small>
         <button type="submit">Save label</button>
         <a th:href="@{${navigation.path('/orgs/{org}/environments', org)}}">Cancel</a>
     </form>
