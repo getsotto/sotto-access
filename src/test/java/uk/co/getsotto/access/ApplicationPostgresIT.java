@@ -121,6 +121,9 @@ class ApplicationPostgresIT {
             assertThat(script.headers().firstValue("Content-Type")).hasValueSatisfying(
                     value -> assertThat(value).contains("javascript"));
             assertThat(script.body()).contains("reason-count");
+            var labelScript = get(client, origin.resolve("/js/environment-label.js"));
+            assertThat(labelScript.statusCode()).isEqualTo(200);
+            assertThat(labelScript.body()).contains("label-count");
             assertThat(get(client, origin.resolve("/js/unlisted.js")).statusCode()).isEqualTo(401);
         }
     }

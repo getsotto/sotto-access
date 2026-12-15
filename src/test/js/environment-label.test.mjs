@@ -44,6 +44,13 @@ test("counts code points without surrounding whitespace at the server limit", ()
     assert.equal(count.textContent, "1 character remaining.");
 });
 
+test("strips the same surrounding whitespace as the server", () => {
+    const { count, edit } = loadCounter("\u2003" + "x".repeat(120) + "\u3000");
+    assert.equal(count.textContent, "0 characters remaining.");
+    edit("\u00a0" + "x".repeat(120) + "\u00a0");
+    assert.equal(count.textContent, "Remove 2 characters.");
+});
+
 test("counts a prefilled label on the initial render", () => {
     assert.equal(loadCounter("Staging").count.textContent, "113 characters remaining.");
     assert.equal(loadCounter("🌱".repeat(122)).count.textContent, "Remove 2 characters.");
