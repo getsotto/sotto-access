@@ -54,6 +54,17 @@ class RenewalStoragePostgresIT {
                     INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id)
                     VALUES ('fixture', 'internal', 'prod', 2, 'owner')
                     """);
+            assertThat(db.queryForObject("""
+                    SELECT reviewer_threshold FROM environment_review_policies WHERE env_id = 'dev' AND version = 1
+                    """, Integer.class)).isEqualTo(1);
+            db.update("""
+                    INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id, reviewer_threshold)
+                    VALUES ('fixture', 'internal', 'dev', 3, 'owner', 2)
+                    """);
+            assertThatThrownBy(() -> db.update("""
+                    INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id, reviewer_threshold)
+                    VALUES ('fixture', 'internal', 'dev', 4, 'owner', 11)
+                    """)).isInstanceOf(DataIntegrityViolationException.class);
             assertThatThrownBy(() -> db.update("""
                     UPDATE access_renewal_requests SET review_policy_version = 2 WHERE id = ?
                     """, renewal)).isInstanceOf(DataIntegrityViolationException.class);
@@ -72,6 +83,8 @@ class RenewalStoragePostgresIT {
             assertThat(db.queryForObject("""
                     SELECT predecessor_request_id IS NULL AND grant_generation = 42 AND deadline_revision = 0
                         AND review_policy_version = 1
+                        AND (SELECT reviewer_threshold FROM environment_review_policies
+                             WHERE env_id = 'dev' AND version = 1) = 1
                     FROM access_renewal_requests WHERE id = ?
                     """, Boolean.class, renewal)).isTrue();
             assertThat(db.queryForObject("SELECT state FROM renewal_history WHERE renewal_id = ?", String.class, renewal))
