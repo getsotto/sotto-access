@@ -249,6 +249,27 @@ class AccessRequestsPostgresIT {
         assertThat(requests.detail(actor, expired).temporary().approvedEnd()).isEqualTo(end.toInstant());
     }
 
+    @Test
+    void unpublicationClosesRenewalsBeforeTheEnvironmentCanBeRepublished() throws Exception {
+        var manager = new SottoIdentity(actor.issuer(), "manager");
+        publicationManager(manager, ConnectionApi.Role.ADMIN);
+        UUID id = UUID.randomUUID();
+        db.update("""
+                INSERT INTO access_renewal_requests (id, issuer, org_id, env_id, requester_id,
+                    grant_generation, deadline_revision, grant_end_at, requested_end_at, state)
+                VALUES (?, ?, ?, 'env', 'member', 10, 0, '2099-01-01', '2099-01-02', 'Approved')
+                """, id, actor.issuer(), org);
+        var preview = publication.preview(manager, org, "env");
+        assertThat(preview.approved()).isOne();
+        publication.confirm(manager, org, "env", preview.version());
+        db.update("UPDATE environment_publications SET published=true WHERE issuer=? AND org_id=? AND env_id='env'",
+                actor.issuer(), org);
+        assertThat(db.queryForObject("SELECT state FROM access_renewal_requests WHERE id = ?", String.class, id))
+                .isEqualTo("Closed");
+        assertThat(db.queryForObject("SELECT actor_id FROM renewal_history WHERE renewal_id = ? AND state = 'Closed'",
+                String.class, id)).isEqualTo(manager.userId());
+    }
+
     private RequestNotifications reminders(Instant now, boolean enabled) {
         return new RequestNotifications(connections, db, tx, Clock.fixed(now, ZoneOffset.UTC), enabled, Duration.ofHours(24));
     }
