@@ -118,6 +118,7 @@ class RequestController {
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
     String submit(@PathVariable String org, @PathVariable String environment, @RequestParam(required = false) String reason,
             @RequestParam(required = false) String requestedEnd,
+            @RequestParam(defaultValue = "0") long policyVersion,
             @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
             @RequestParam(name = "q", defaultValue = "") String search,
             @AuthenticationPrincipal SottoIdentity actor, Model model,
@@ -128,8 +129,14 @@ class RequestController {
         try {
             try {
                 var end = parseEnd(requestedEnd);
-                page = end == null ? requests.submit(actor, org, environment, reason)
-                        : requests.submit(actor, org, environment, reason, end);
+                page = requests.submit(actor, org, environment, reason, end, policyVersion);
+            } catch (RequestReviewPolicy.Changed changed) {
+                page = requests.inspect(actor, org, environment);
+                model.addAttribute("submissionError", changed.getMessage());
+                model.addAttribute("reason", reason);
+                model.addAttribute("requestedEnd", requestedEnd);
+                response.setStatus(409);
+                return environmentPage(org, environment, page, navigation, model);
             } catch (DateTimeParseException invalid) {
                 page = requests.inspect(actor, org, environment);
                 model.addAttribute("requestEndError", INVALID_END_FORMAT);

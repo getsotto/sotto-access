@@ -11,6 +11,11 @@
 <body>
 <main th:with="temporary=${detail.temporary()}">
     <h1 th:text="${detail.request.label}"></h1>
+    <section th:with="policy=${detail.request.reviewPolicy}">
+        <h2>Review policy</h2>
+        <p th:text="${policy.versionLabel()}"></p>
+        <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
+    </section>
     <a th:if="${detail.mine}" th:href="@{/orgs/{org}/my-requests(org=${detail.org})}">My requests</a>
     <p th:if="${requestActionNotice}" role="status" th:text="${requestActionNotice}"></p>
     <p th:unless="${detail.eligibility.submit}">You can view existing request history during the Sotto Cloud export window.</p>

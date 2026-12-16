@@ -749,7 +749,7 @@ class RequestReviewNavigationTest {
         var reason = "a".repeat(501);
         var error = "Use up to 500 characters of plain text for the reason.";
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
-        when(requests.submit(requester, ORG, "env", reason)).thenReturn(requestableEnvironment(error));
+        when(requests.submit(requester, ORG, "env", reason, null, 0L)).thenReturn(requestableEnvironment(error));
 
         assertThat(page(path))
                 .contains("<small id=\"reason-help\">")
@@ -839,7 +839,7 @@ class RequestReviewNavigationTest {
         var pending = new AccessRequests.Page("Payments", new AccessRequests.Open(id, "Pending"), false, true,
                 ENVIRONMENT, MEMBERS, null, true);
         when(requests.inspect(member, ORG, "env")).thenReturn(requestableEnvironment(null), pending);
-        when(requests.submit(member, ORG, "env", "handover")).thenReturn(pending);
+        when(requests.submit(member, ORG, "env", "handover", null, 0L)).thenReturn(pending);
         when(requests.detail(member, id)).thenReturn(
                 detail("Payments", "Pending", true), detail("Payments", "Withdrawn", true));
         when(requests.act(member, id, AccessRequests.Action.WITHDRAW, null)).thenReturn(true);
@@ -917,7 +917,7 @@ class RequestReviewNavigationTest {
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(member, ORG, Map.of(2, cataloguePage)));
         var reason = "Check the staging deployment";
-        when(requests.submit(member, ORG, "env", reason)).thenThrow(new AccessRequests.Missing());
+        when(requests.submit(member, ORG, "env", reason, null, 0L)).thenThrow(new AccessRequests.Missing());
 
         var error = mvc.perform(post(catalogue + "/env/requests?page=2")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("reason", reason))
@@ -936,7 +936,7 @@ class RequestReviewNavigationTest {
         var catalogue = "/orgs/" + ORG + "/environments";
         var environment = catalogue + "/env";
         var reason = "Check the staging deployment";
-        when(requests.submit(requester, ORG, "env", reason)).thenThrow(outage(databaseOutage));
+        when(requests.submit(requester, ORG, "env", reason, null, 0L)).thenThrow(outage(databaseOutage));
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
 
         var error = mvc.perform(post(URI.create(environment + "/requests" + pageQuery))
@@ -950,7 +950,7 @@ class RequestReviewNavigationTest {
         var recovered = page(recovery);
         assertThat(recovered).contains("Request access for myself");
         assertThat(link(recovered, "Requestable environments")).isEqualTo(catalogue + pageQuery);
-        verify(requests).submit(requester, ORG, "env", reason);
+        verify(requests).submit(requester, ORG, "env", reason, null, 0L);
         verify(requests).inspect(requester, ORG, "env");
     }
 
@@ -961,7 +961,7 @@ class RequestReviewNavigationTest {
         var path = "/orgs/" + ORG + "/environments/env";
         var reason = "a".repeat(501);
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
-        when(requests.submit(requester, ORG, "env", reason))
+        when(requests.submit(requester, ORG, "env", reason, null, 0L))
                 .thenReturn(requestableEnvironment("Use up to 500 characters of plain text for the reason."));
 
         var action = path + "/requests" + pageQuery;
@@ -1020,7 +1020,7 @@ class RequestReviewNavigationTest {
         verify(requests).inspect(requester, ORG, "env");
         verifyNoMoreInteractions(requests);
 
-        when(requests.submit(requester, ORG, "env", "new handover")).thenReturn(new AccessRequests.Page(
+        when(requests.submit(requester, ORG, "env", "new handover", null, 0L)).thenReturn(new AccessRequests.Page(
                 "Ledger sandbox", new AccessRequests.Open(newId, "Pending"), false, true, ENVIRONMENT, MEMBERS, null, true));
         mvc.perform(post(URI.create(environmentPath + "/requests" + query)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", "new handover"))
@@ -1099,7 +1099,7 @@ class RequestReviewNavigationTest {
         var available = new AccessRequests.Page("Payments", null, false, true, ENVIRONMENT, MEMBERS, null, true, true);
         when(requests.inspect(requester, ORG, "env")).thenReturn(available);
         var end = Instant.parse("2027-01-15T17:00:00Z");
-        when(requests.submit(requester, ORG, "env", "Handover", end)).thenReturn(
+        when(requests.submit(requester, ORG, "env", "Handover", end, 0L)).thenReturn(
                 new AccessRequests.Page("Payments", new AccessRequests.Open(id, "Pending"), false, true,
                         ENVIRONMENT, MEMBERS, null, true, true));
 
@@ -1109,12 +1109,12 @@ class RequestReviewNavigationTest {
                 .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
         assertThat(invalid).contains("request-end-error requested-end-help", "aria-invalid=\"true\"",
                 "Handover", "2027-01-15T18:00");
-        verify(requests, never()).submit(requester, ORG, "env", "Handover");
+        verify(requests, never()).submit(requester, ORG, "env", "Handover", null, 0L);
 
         mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", "Handover").param("requestedEnd", "2027-01-15T18:00:00+01:00"))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", history));
-        verify(requests, times(1)).submit(requester, ORG, "env", "Handover", end);
+        verify(requests, times(1)).submit(requester, ORG, "env", "Handover", end, 0L);
     }
 
     @Test
@@ -1123,7 +1123,7 @@ class RequestReviewNavigationTest {
         var environmentPath = "/orgs/" + ORG + "/environments/env";
         var end = Instant.parse("2027-01-15T17:00:00Z");
         var problem = "Temporary requests are currently unavailable for this environment.";
-        when(requests.submit(requester, ORG, "env", "Handover", end)).thenReturn(
+        when(requests.submit(requester, ORG, "env", "Handover", end, 0L)).thenReturn(
                 new AccessRequests.Page("Payments", null, false, true, ENVIRONMENT, MEMBERS, problem, true, false));
 
         var rejected = mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -1138,8 +1138,8 @@ class RequestReviewNavigationTest {
         mvc.perform(post(formAction(rejected)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", "Handover").param("requestedEnd", input.group(1)))
                 .andExpect(status().isBadRequest());
-        verify(requests, times(2)).submit(requester, ORG, "env", "Handover", end);
-        verify(requests, never()).submit(requester, ORG, "env", "Handover");
+        verify(requests, times(2)).submit(requester, ORG, "env", "Handover", end, 0L);
+        verify(requests, never()).submit(requester, ORG, "env", "Handover", null, 0L);
     }
 
     @Test
@@ -1202,7 +1202,7 @@ class RequestReviewNavigationTest {
         var end = Instant.parse("2027-01-16T17:00:00Z");
         when(renewals.inspect(requester, ORG, "env"))
                 .thenReturn(new RenewalRequests.Intake("Payments", 19L, 2L, current, null, true));
-        when(renewals.submit(requester, ORG, "env", end, 19L, 2L)).thenReturn(id);
+        when(renewals.submit(requester, ORG, "env", end, 19L, 2L, 0L)).thenReturn(id);
 
         assertThat(page(intake)).contains("Grant generation", ">19</dd>", "Deadline revision",
                 ">2</dd>", ">" + current + "</time>", "Request renewal",
@@ -1213,13 +1213,13 @@ class RequestReviewNavigationTest {
                 .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
         assertThat(invalid).contains("with a UTC offset", "renewal-end-error renewal-end-help",
                 "value=\"2027-01-16T18:00\"");
-        verify(renewals, never()).submit(requester, ORG, "env", end, 19L, 2L);
+        verify(renewals, never()).submit(requester, ORG, "env", end, 19L, 2L, 0L);
 
         mvc.perform(post(intake).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("requestedEnd", "2027-01-16T18:00:00+01:00")
                         .param("grantGeneration", "19").param("deadlineRevision", "2"))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", "/renewals/" + id));
-        verify(renewals).submit(requester, ORG, "env", end, 19L, 2L);
+        verify(renewals).submit(requester, ORG, "env", end, 19L, 2L, 0L);
     }
 
     @Test
@@ -1278,7 +1278,7 @@ class RequestReviewNavigationTest {
         var observed = Instant.parse("2027-01-17T17:00:00.123456Z");
         when(renewals.detail(reviewer, id)).thenReturn(new RenewalRequests.Detail(ORG, "env", "Payments",
                 "requester", "Approved", 19L, 2L, current, approved, approved, null, ENVIRONMENT,
-                false, false, false, List.of(), "scheduled", 20L, 0L, observed, true));
+                false, false, false, List.of(), "scheduled", 20L, 0L, observed, true, RequestReviewPolicy.DEFAULT));
 
         assertThat(page("/renewals/" + id)).contains("The approved deadline has passed.", "Grant observed in Sotto",
                 "<dt>Observed status</dt><dd>scheduled</dd>",

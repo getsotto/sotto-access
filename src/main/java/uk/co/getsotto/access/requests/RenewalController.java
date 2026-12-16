@@ -46,10 +46,15 @@ class RenewalController {
     ModelAndView submit(@PathVariable String org, @PathVariable String environment,
             @RequestParam(defaultValue = "") String requestedEnd,
             @RequestParam long grantGeneration, @RequestParam long deadlineRevision,
+            @RequestParam(defaultValue = "0") long policyVersion,
             @AuthenticationPrincipal SottoIdentity actor) {
         try {
-            var id = renewals.submit(actor, org, environment, end(requestedEnd), grantGeneration, deadlineRevision);
+            var id = renewals.submit(actor, org, environment, end(requestedEnd), grantGeneration, deadlineRevision, policyVersion);
             return redirect(id, 1);
+        } catch (RequestReviewPolicy.Changed changed) {
+            var view = intakePage(org, environment, actor);
+            view.setStatus(HttpStatus.CONFLICT);
+            return view.addObject("policyError", changed.getMessage()).addObject("requestedEnd", requestedEnd);
         } catch (DateTimeParseException | RenewalRequests.Invalid invalid) {
             var view = intakePage(org, environment, actor);
             view.setStatus(HttpStatus.BAD_REQUEST);
