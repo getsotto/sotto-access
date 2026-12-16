@@ -120,13 +120,13 @@ class RenewalRequests {
             connections.lockActive(member);
             Publication current = publication(org, env, true);
             if (!current.published() || current.version() != original.version()) throw new AccessRequests.Missing();
-            var reviewPolicy = RequestReviewPolicy.latest(db, issuer, org, env);
-            if (policyVersion != null && policyVersion != reviewPolicy.formVersion()) {
-                throw new RequestReviewPolicy.Changed();
-            }
             if (generation != null && (!Objects.equals(generation, grant.generation())
                     || !Objects.equals(revision, grant.deadlineRevision()))) {
                 throw new Invalid("The temporary grant changed. Review its current deadline before submitting.");
+            }
+            var reviewPolicy = RequestReviewPolicy.latest(db, issuer, org, env);
+            if (policyVersion != null && policyVersion != reviewPolicy.formVersion()) {
+                throw new RequestReviewPolicy.Changed();
             }
             UUID existing = open(org, env, actor.userId());
             if (existing != null) return existing;
