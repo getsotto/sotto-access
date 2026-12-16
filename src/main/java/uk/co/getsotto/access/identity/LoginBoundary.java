@@ -62,8 +62,14 @@ final class LoginBoundary extends OncePerRequestFilter {
             response.sendError(401);
             return;
         }
+        boolean requestHistory = REQUEST_HISTORY.matcher(path).matches();
+        // Request history itself refuses both, because a request is on only one of the two lists.
+        if (requestHistory && request.getParameter("openPage") != null && request.getParameter("completedPage") != null) {
+            response.sendError(400);
+            return;
+        }
         String target = path;
-        String listPage = REQUEST_HISTORY.matcher(path).matches()
+        String listPage = requestHistory
                 ? LIST_PAGES.stream().filter(name -> request.getParameterValues(name) != null).findFirst().orElse(null)
                 : null;
         if (PATH_WITH_OPTIONAL_PAGE.matcher(path).matches()) {

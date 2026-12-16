@@ -76,6 +76,16 @@ class LoginBoundaryTest {
         }
     }
 
+    @Test
+    void signInRefusesBothMyRequestsPages() throws Exception {
+        var request = new MockHttpServletRequest("GET", REQUEST);
+        request.addParameter("openPage", "2");
+        request.addParameter("completedPage", "3");
+        var response = new MockHttpServletResponse();
+        LoginBoundary.startSignIn(request, response);
+        assertThat(response.getStatus()).isEqualTo(400);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {CATALOGUE, ENVIRONMENT, EDIT_LABEL, UNPUBLICATION, REQUEST})
     void signInKeepsTheCatalogueSearchAndPage(String path) throws Exception {
