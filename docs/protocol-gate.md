@@ -257,3 +257,20 @@ Access reconciles temporary requests within its configured history retention.
 The Sotto grant and deadline continue to be managed in Sotto after Access
 expires the request history. Older issuer versions omit the authoritative
 deadline field, so Access leaves temporary request controls unavailable.
+
+## Temporary access renewals
+
+Run the renewal rehearsal against the Sotto revision in
+[the renewal pin](../contracts/sotto/temporary-access-renewals-revision).
+
+```sh
+scripts/run-protocol-gate --temporary-access-renewals /tmp/sotto-renewals /tmp/sotto-fixture-caddy
+```
+
+The fixture starts the Cloud issuer and Access privately with disposable
+databases. It starts with a Sotto grant independent of Access history, reviews
+a renewal and verifies that the request is fulfilled only after Sotto records
+the new deadline on that grant.
+
+Set `access.renewals.intake-enabled=false` to pause new renewal requests.
+Existing reviews and reconciliation remain available.

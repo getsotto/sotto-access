@@ -3,13 +3,13 @@ set -euo pipefail
 
 mode=
 case ${1:-} in
-    --application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image|--workflow|--temporary-access)
+    --application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image|--workflow|--temporary-access|--temporary-access-renewals)
         mode=$1
         shift
         ;;
 esac
 if (( $# != 2 )); then
-    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image|--workflow|--temporary-access] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image|--workflow|--temporary-access|--temporary-access-renewals] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
@@ -40,6 +40,10 @@ if [[ -n $mode ]]; then
     if [[ $mode == --temporary-access ]]; then
         sotto_revision=$(cat "$access_checkout/contracts/sotto/temporary-access-revision")
         test_class=TemporaryAccessIT
+    fi
+    if [[ $mode == --temporary-access-renewals ]]; then
+        sotto_revision=$(cat "$access_checkout/contracts/sotto/temporary-access-renewals-revision")
+        test_class=TemporaryAccessRenewalsIT
     fi
     if [[ $mode == --workflow ]]; then
         sotto_revision=$(cat "$access_checkout/contracts/workflow/sotto-revision")
@@ -90,7 +94,7 @@ fi
 
 # Temporary access pairs against its own Sotto revision. The other modes still
 # verify their checked-in stable contract copies.
-if [[ "$callback_scheme" == https && $mode != --temporary-access ]]; then
+if [[ "$callback_scheme" == https && $mode != --temporary-access && $mode != --temporary-access-renewals ]]; then
     cmp "$contract/v1.openapi.yaml" "$sotto_checkout/contracts/access/v1.openapi.yaml"
 fi
 
@@ -160,7 +164,7 @@ if [[ "$test_class" == PackagedReleaseIT || "$test_class" == PackagedCloudIT ]];
 fi
 
 server="$target_dir/debug/sotto-server"
-if [[ "$test_class" == CloudEligibilityIT || "$test_class" == PackagedCloudIT || "$test_class" == WorkflowReadIT || "$test_class" == TemporaryAccessIT ]]; then
+if [[ "$test_class" == CloudEligibilityIT || "$test_class" == PackagedCloudIT || "$test_class" == WorkflowReadIT || "$test_class" == TemporaryAccessIT || "$test_class" == TemporaryAccessRenewalsIT ]]; then
     server="$scratch_dir/connection-server"
     cp scripts/run-cloud-issuer-fixture "$server"
     if [[ $mode == --workflow ]]; then touch "$scratch_dir/workflow-api"; fi
