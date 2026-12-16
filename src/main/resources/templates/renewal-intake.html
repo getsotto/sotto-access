@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Request an access renewal · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <a th:href="@{/orgs/{org}/environments/{env}(org=${org},env=${environment})}">Back to environment</a>
+    <h1>Request an access renewal</h1>
+    <p th:text="${intake.label}"></p>
+    <dl th:if="${intake.currentEnd != null}">
+        <dt>Grant generation</dt><dd th:text="${intake.generation}"></dd>
+        <dt>Deadline revision</dt><dd th:text="${intake.revision}"></dd>
+        <dt>Current grant deadline</dt>
+        <dd><time th:datetime="${intake.currentEnd}" th:text="${intake.currentEnd}"></time></dd>
+    </dl>
+    <p th:if="${intake.openId != null}">
+        <a th:href="@{/renewals/{id}(id=${intake.openId})}">View your open renewal</a>
+    </p>
+    <p th:if="${!intake.canSubmit and intake.openId == null}">A renewal is currently unavailable for this grant.</p>
+    <p id="renewal-end-error" th:if="${endError}" role="alert" th:text="${endError}"></p>
+    <form th:if="${intake.canSubmit}" method="post" class="publication"
+          th:action="@{/orgs/{org}/environments/{env}/renewals(org=${org},env=${environment})}">
+        <input type="hidden" name="grantGeneration" th:value="${intake.generation}">
+        <input type="hidden" name="deadlineRevision" th:value="${intake.revision}">
+        <label for="renewal-end">Requested new deadline</label>
+        <small id="renewal-end-help">Choose a time after the current deadline. Enter an ISO 8601 date and time
+            with a UTC offset, such as 2027-01-15T17:00:00Z (UTC).</small>
+        <input id="renewal-end" name="requestedEnd" type="text" required th:value="${requestedEnd}"
+               th:aria-describedby="${endError != null ? 'renewal-end-error renewal-end-help' : 'renewal-end-help'}"
+               th:aria-invalid="${endError != null ? 'true' : null}">
+        <button type="submit">Request renewal</button>
+    </form>
+</main>
+</body>
+</html>

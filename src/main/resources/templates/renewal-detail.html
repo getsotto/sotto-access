@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="|${renewal.label} · Access renewal · Sotto Access|"></title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main th:with="actionPath=${page > 1} ? @{/renewals/{id}/actions(id=${id},page=${page})} : @{/renewals/{id}/actions(id=${id})}">
+    <a th:if="${renewal.mine}"
+       th:href="@{/orgs/{org}/environments/{env}/renewals(org=${renewal.org},env=${renewal.environment})}">Back to renewals for this environment</a>
+    <a th:unless="${renewal.mine}"
+       th:href="${page > 1} ? @{/orgs/{org}/reviews/renewals(org=${renewal.org},page=${page})} : @{/orgs/{org}/reviews/renewals(org=${renewal.org})}">Renewal review queue</a>
+    <h1 th:text="|Access renewal for ${renewal.label}|"></h1>
+    <p th:if="${renewalNotice}" role="status" th:text="${renewalNotice}"></p>
+    <dl>
+        <dt>Status</dt><dd th:text="${renewal.state}"></dd>
+        <dt>Requested by</dt><dd th:text="${renewal.requester}"></dd>
+        <dt>Grant generation</dt><dd th:text="${renewal.generation}"></dd>
+        <dt>Deadline revision at request</dt><dd th:text="${renewal.revision}"></dd>
+        <dt>Grant deadline at request</dt>
+        <dd><time th:datetime="${renewal.currentEnd}" th:text="${renewal.currentEnd}"></time></dd>
+        <dt>Requested new deadline</dt>
+        <dd><time th:datetime="${renewal.requestedEnd}" th:text="${renewal.requestedEnd}"></time></dd>
+        <th:block th:if="${renewal.approvedEnd != null}">
+            <dt>Approved new deadline</dt>
+            <dd><time th:datetime="${renewal.approvedEnd}" th:text="${renewal.approvedEnd}"></time></dd>
+        </th:block>
+    </dl>
+    <a th:if="${renewal.predecessorId != null}" th:href="@{/requests/{id}(id=${renewal.predecessorId})}">Original access request</a>
+    <section th:if="${renewal.observedStatus() != null or renewal.observedGeneration() != null
+                     or renewal.observedRevision() != null or renewal.observedEnd() != null}">
+        <h2>Grant observed in Sotto</h2>
+        <dl>
+            <th:block th:if="${renewal.observedStatus() != null}">
+                <dt>Observed status</dt><dd th:text="${renewal.observedStatus()}"></dd>
+            </th:block>
+            <th:block th:if="${renewal.observedGeneration() != null}">
+                <dt>Observed grant generation</dt><dd th:text="${renewal.observedGeneration()}"></dd>
+            </th:block>
+            <th:block th:if="${renewal.observedRevision() != null}">
+                <dt>Observed deadline revision</dt><dd th:text="${renewal.observedRevision()}"></dd>
+            </th:block>
+            <th:block th:if="${renewal.observedEnd() != null}">
+                <dt>Observed grant deadline</dt>
+                <dd><time th:datetime="${renewal.observedEnd()}" th:text="${renewal.observedEnd()}"></time></dd>
+            </th:block>
+        </dl>
+    </section>
+    <p th:if="${renewal.approvalElapsed()}">The approved deadline has passed. This approval can no longer be applied.</p>
+    <section th:if="${renewal.state == 'Approved' and !renewal.approvalElapsed()}">
+        <h2>Awaiting extension in Sotto</h2>
+        <p>Approval records the terms in Access. To apply the renewal, extend the existing grant for this
+            requester and generation in Sotto to the approved deadline. Access will show fulfilment once Sotto confirms it.</p>
+        <a th:href="${renewal.environmentUrl}">Open environment in Sotto</a>
+    </section>
+    <p th:if="${renewal.state == 'Superseded'}">The original grant or its deadline changed. This renewal can no longer be applied.</p>
+    <p id="approval-end-error" th:if="${endError}" role="alert" th:text="${endError}"></p>
+    <th:block th:if="${renewal.canReview}">
+        <form method="post" class="publication" th:action="${actionPath}">
+            <label for="approved-end">Approved new deadline</label>
+            <small id="approved-end-help">Enter an ISO 8601 date and time with a UTC offset.</small>
+            <input id="approved-end" name="approvedEnd" type="text" required
+                   th:value="${approvedEnd != null ? approvedEnd : renewal.requestedEnd}"
+                   th:aria-describedby="${endError != null ? 'approval-end-error approved-end-help' : 'approved-end-help'}"
+                   th:aria-invalid="${endError != null ? 'true' : null}">
+            <button type="submit" name="action" value="approve">Approve renewal</button>
+        </form>
+        <form method="post" th:action="${actionPath}">
+            <button type="submit" name="action" value="decline">Decline renewal</button>
+        </form>
+    </th:block>
+    <form th:if="${renewal.canWithdraw}" method="post" th:action="${actionPath}">
+        <button type="submit" name="action" value="withdraw">Withdraw renewal</button>
+    </form>
+    <h2>Renewal history</h2>
+    <ol>
+        <li th:each="event : ${renewal.history}">
+            <strong th:text="${event.state}"></strong> · <span th:text="${event.actor ?: 'Confirmed by Sotto'}"></span> ·
+            <time th:datetime="${event.at}" th:text="${event.at}"></time>
+        </li>
+    </ol>
+</main>
+</body>
+</html>

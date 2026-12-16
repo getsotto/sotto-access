@@ -18,6 +18,7 @@
     <nav aria-label="Request queues">
         <a th:href="${pendingPath}" th:aria-current="${awaitingGrant ? null : 'page'}">Pending requests</a>
         <a th:href="${awaitingPath}" th:aria-current="${awaitingGrant ? 'page' : null}">Awaiting grant</a>
+        <a th:href="@{/orgs/{org}/reviews/renewals(org=${org})}">Renewals</a>
     </nav>
     <p th:unless="${queue.reviewAllowed}">Your current Sotto Cloud eligibility allows reading request history. Review actions are unavailable.</p>
     <p th:if="${queue.entries.isEmpty()}">
