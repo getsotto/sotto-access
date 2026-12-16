@@ -53,9 +53,18 @@ public final class SottoClient {
     }
 
     <T> T scopedGet(OrganisationCredential credential, String route, Class<T> type) throws Failure {
-        var request = request(base.resolve(checkedRoute("orgs/" + credential.orgId + "/" + checkedRoute(route))))
-                .header("Authorization", "Bearer " + credential.token).GET().build();
+        return exchange(scopedRequest(credential, route).GET().build(), type);
+    }
+
+    <T> T scopedPost(OrganisationCredential credential, String route, Object payload, Class<T> type) throws Failure {
+        var request = scopedRequest(credential, route).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
         return exchange(request, type);
+    }
+
+    private HttpRequest.Builder scopedRequest(OrganisationCredential credential, String route) {
+        return request(base.resolve(checkedRoute("orgs/" + credential.orgId + "/" + checkedRoute(route))))
+                .header("Authorization", "Bearer " + credential.token);
     }
 
     private HttpRequest signedRequest(URI target, byte[] body) {

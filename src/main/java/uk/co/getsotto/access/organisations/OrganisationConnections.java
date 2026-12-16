@@ -2,6 +2,7 @@ package uk.co.getsotto.access.organisations;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -236,6 +237,14 @@ public class OrganisationConnections {
     }
 
     public record DeadlineCheck(UUID activeAttempt, ConnectionApi.DeadlineObservation observation) {}
+
+    public ConnectionApi.ReviewerThreshold reviewerThreshold(String org, UUID expectedAttempt, String environment,
+                                                            String requester, int threshold, List<String> candidateIds) {
+        return withActive(org, (attempt, token) -> {
+            if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();
+            return sotto.reviewerThreshold(org, token, environment, requester, threshold, candidateIds);
+        });
+    }
 
     public boolean temporarySupported(String org, UUID expectedAttempt, String environment, String requester) {
         return withActive(org, (attempt, token) -> {
