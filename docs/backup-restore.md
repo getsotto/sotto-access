@@ -70,11 +70,11 @@ policies. Resume writes with the new build only after migration 19 succeeds. Kee
 older Access instances off the upgraded database so requests created under a custom
 policy always record its version.
 
-After saving custom policies, preserve a post-upgrade Access archive before any
-rollback. Restore that archive with a compatible build to recover both the policy
-history and its request references. A pre-upgrade archive predates those records.
-If operators need to return temporarily to an older build, keep affected workflows
-paused until the preserved policy versions and requests can be recovered together.
+Before rolling back a deployment with custom policies, pause policy edits and
+all writes to affected requests and renewals. Then take a post-upgrade Access
+archive and keep those writes paused through rollback. Restore that archive with
+a compatible build to recover both the policy history and its request references.
+A pre-upgrade archive predates those records.
 
 ## Track verification and recover a connection
 
