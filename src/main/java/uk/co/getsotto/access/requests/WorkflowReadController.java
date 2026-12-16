@@ -116,7 +116,7 @@ class WorkflowReadController {
         var record = detail.request();
         var events = detail.history().stream().map(event ->
                 new Transition(event.state(), event.actor(), event.at(), event.closureReason(), event.declineNote())).toList();
-        String path = detail.temporary() != null && detail.canReview() ? browserPath(request, requestId) : null;
+        String path = detail.canReview() && (detail.temporary() != null || detail.request().reviewPolicy().instructions() != null) ? browserPath(request, requestId) : null;
         return new History(requestId, detail.org(), detail.environmentId(), record.label(), record.requester(),
                 record.reason(), record.state(), events, detail.temporary(), path);
     }

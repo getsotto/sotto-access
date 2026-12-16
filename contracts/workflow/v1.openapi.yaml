@@ -95,6 +95,7 @@ paths:
     post:
       operationId: submitRequest
       summary: Submit an access request as the signed-in person
+      description: When a new request requires custom review instructions, the API returns a conflict with the environment browserPath.
       security: [{ actionDelegation: [] }]
       parameters:
         - $ref: '#/components/parameters/Organisation'
@@ -125,7 +126,7 @@ paths:
     post:
       operationId: actOnRequest
       summary: Approve, decline or withdraw a request in the expected state
-      description: Temporary approvals require a browser session. An authorised approval attempt in the expected state returns a conflict with a browserPath.
+      description: Temporary approvals and reviewer decisions on requests with custom review instructions require a browser session. An authorised attempt in the expected state returns a conflict with a browserPath.
       security: [{ actionDelegation: [] }]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -197,7 +198,7 @@ components:
               state: { type: string }
           example: { id: 8b0af01f-a026-46cf-a6c1-38353bd93fb0, state: Approved }
     ActionConflict:
-      description: Stale expected state, mismatched key payload, readiness conflict or temporary approval requiring a browser
+      description: Stale expected state, mismatched key payload, readiness conflict or an action requiring a browser
       content:
         application/json:
           schema:
@@ -208,11 +209,13 @@ components:
               currentState: { type: [string, 'null'] }
               browserPath:
                 $ref: '#/components/schemas/BrowserPath'
-                description: Present only when an authorised approval in the expected state requires the browser. Open this path instead of retrying the approval in workflow v1.
+                description: Open this path when present to continue the action in the browser. A handoff does not consume the retry key.
           examples:
             staleState:
               value: { error: conflict, currentState: Withdrawn }
-            temporaryApproval:
+            customInstructions:
+              value: { error: conflict, currentState: null, browserPath: /orgs/team/environments/dev }
+            reviewerDecision:
               value: { error: conflict, currentState: Pending, browserPath: /requests/8b0af01f-a026-46cf-a6c1-38353bd93fb0 }
     Invalid:
       description: Invalid identifier, state, cursor, action payload or retry key

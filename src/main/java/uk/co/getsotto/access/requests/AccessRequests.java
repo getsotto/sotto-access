@@ -121,14 +121,14 @@ class AccessRequests {
     static final class WorkflowInvalid extends RuntimeException {}
     static final class WorkflowConflict extends RuntimeException {
         private final String state;
-        private final UUID browserRequest;
+        private final String browserPath;
         WorkflowConflict(String state) { this(state, null); }
-        WorkflowConflict(String state, UUID browserRequest) {
+        WorkflowConflict(String state, String browserPath) {
             this.state = state;
-            this.browserRequest = browserRequest;
+            this.browserPath = browserPath;
         }
         String state() { return state; }
-        UUID browserRequest() { return browserRequest; }
+        String browserPath() { return browserPath; }
     }
 
     static final class Missing extends RuntimeException {}
@@ -254,6 +254,9 @@ class AccessRequests {
                 } else if (proposed != null && !validEnd(proposed, databaseNow())) {
                     problem = "Choose a future end time for temporary access.";
                 } else if (validShortText(reason)) {
+                    if (retry != null && reviewPolicy.instructions() != null) {
+                        throw new WorkflowConflict(null, "/orgs/" + org + "/environments/" + env);
+                    }
                     // A concurrent winner may already have closed by the time we can see it.
                     do {
                         open = insert(target, label, reason, retry != null, proposed, reviewPolicy.version());
@@ -346,6 +349,16 @@ class AccessRequests {
                 retry(key, action.name().toLowerCase(Locale.ROOT), id.toString(), expectedState, normalised), null);
     }
 
+    private boolean customReviewPolicy(UUID request) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM access_requests r JOIN environment_review_policies p
+                    ON (p.issuer, p.org_id, p.env_id, p.version) = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
+                    WHERE r.id = ? AND p.review_instructions IS NOT NULL
+                )
+                """, Boolean.class, request));
+    }
+
     private Open transition(SottoIdentity actor, UUID id, Action action, String note, String expectedState, Retry retry, Instant approvedEnd) {
         var ref = reference(actor, id);
         Member member = memberForRequest(actor, ref.org());
@@ -375,9 +388,11 @@ class AccessRequests {
                 if (retry != null) throw new WorkflowConflict(state);
                 return null;
             }
+            if (retry != null && (temporaryApproval || (action != Action.WITHDRAW && customReviewPolicy(id)))) {
+                throw new WorkflowConflict(state, "/requests/" + id);
+            }
             OffsetDateTime decisionAt = null;
             if (temporaryApproval) {
-                if (retry != null) throw new WorkflowConflict(state, id);
                 if (approved == null) throw new InvalidTemporaryEnd("Choose an end time before approving temporary access.");
                 if (!temporaryAvailable) throw new InvalidTemporaryEnd("Temporary approval is currently unavailable for this environment.");
                 decisionAt = databaseNow();
