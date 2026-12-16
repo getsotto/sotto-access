@@ -26,11 +26,13 @@ import uk.co.getsotto.access.sotto.ConnectionApi.DeadlineObservation;
 import uk.co.getsotto.access.sotto.ConnectionApi.DeadlineStatus;
 import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
 import uk.co.getsotto.access.sotto.ConnectionApi.GrantStatus;
+import uk.co.getsotto.access.sotto.ConnectionApi.ReviewerThreshold;
 
 @Service
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class RenewalRequests {
     private static final int PAGE_SIZE = 12;
+    static final int MAX_RECORDED_VOTES = 50;
     private static final int BATCH_SIZE = 16;
     private static final Eligibility SELF_HOSTED = new Eligibility(true, true, true, true);
     private final JdbcTemplate db;
@@ -55,20 +57,38 @@ class RenewalRequests {
             this(label, generation, revision, currentEnd, openId, canSubmit, RequestReviewPolicy.DEFAULT);
         }
     }
-    record Entry(UUID id, String label, String requester) {}
+    record Entry(UUID id, String label, String requester, int recordedApprovals, int reviewerThreshold) {
+        Entry(UUID id, String label, String requester) { this(id, label, requester, 0, 1); }
+    }
     record QueuePage(List<Entry> entries, boolean hasNext) {}
+    record Vote(String reviewer, Instant at, Instant end) {}
     record Event(String state, String actor, Instant at) {}
     record Detail(String org, String environment, String label, String requester, String state,
                   long generation, long revision, Instant currentEnd, Instant requestedEnd, Instant approvedEnd,
                   UUID predecessorId, URI environmentUrl, boolean mine, boolean canReview, boolean canWithdraw,
                   List<Event> history, String observedStatus, Long observedGeneration, Long observedRevision,
-                  Instant observedEnd, boolean approvalElapsed, RequestReviewPolicy reviewPolicy) {
+                  Instant observedEnd, boolean approvalElapsed, RequestReviewPolicy reviewPolicy, List<Vote> votes,
+                  Instant myVotedEnd) {
+        public boolean voteLimitReached() {
+            return votes.size() >= MAX_RECORDED_VOTES;
+        }
+
+        Detail(String org, String environment, String label, String requester, String state,
+               long generation, long revision, Instant currentEnd, Instant requestedEnd, Instant approvedEnd,
+               UUID predecessorId, URI environmentUrl, boolean mine, boolean canReview, boolean canWithdraw,
+               List<Event> history, String observedStatus, Long observedGeneration, Long observedRevision,
+               Instant observedEnd, boolean approvalElapsed, RequestReviewPolicy reviewPolicy) {
+            this(org, environment, label, requester, state, generation, revision, currentEnd, requestedEnd, approvedEnd,
+                    predecessorId, environmentUrl, mine, canReview, canWithdraw, history, observedStatus,
+                    observedGeneration, observedRevision, observedEnd, approvalElapsed, reviewPolicy, List.of(), null);
+        }
+
         Detail(String org, String environment, String label, String requester, String state,
                long generation, long revision, Instant currentEnd, Instant requestedEnd, Instant approvedEnd,
                UUID predecessorId, URI environmentUrl, boolean mine, boolean canReview, boolean canWithdraw,
                List<Event> history) {
             this(org, environment, label, requester, state, generation, revision, currentEnd, requestedEnd, approvedEnd,
-                    predecessorId, environmentUrl, mine, canReview, canWithdraw, history, null, null, null, null, false, RequestReviewPolicy.DEFAULT);
+                    predecessorId, environmentUrl, mine, canReview, canWithdraw, history, null, null, null, null, false, RequestReviewPolicy.DEFAULT, List.of(), null);
         }
     }
     private record Publication(String label, long version, boolean published) {}
@@ -161,11 +181,16 @@ class RenewalRequests {
         return transaction.execute(tx -> {
             connections.lockActive(member);
             var entries = db.query("""
-                    SELECT r.id, p.label, r.requester_id FROM access_renewal_requests r
+                    SELECT r.id, p.label, r.requester_id,
+                        (SELECT count(*) FROM renewal_reviewer_votes v WHERE v.renewal_id = r.id),
+                        COALESCE(policy.reviewer_threshold, 1)
+                    FROM access_renewal_requests r
                     JOIN environment_publications p USING (issuer, org_id, env_id)
+                    LEFT JOIN environment_review_policies policy ON (policy.issuer, policy.org_id, policy.env_id, policy.version)
+                        = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
                     WHERE r.issuer = ? AND r.org_id = ? AND p.published AND r.state = 'Pending' AND r.requester_id <> ?
                     ORDER BY r.opened_at, r.id LIMIT ? OFFSET ?
-                    """, (rs, row) -> new Entry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)),
+                    """, (rs, row) -> new Entry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getInt(5)),
                     issuer, org, actor.userId(), PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
             return new QueuePage(List.copyOf(entries.subList(0, Math.min(entries.size(), PAGE_SIZE))), entries.size() > PAGE_SIZE);
         });
@@ -188,15 +213,22 @@ class RenewalRequests {
             var history = db.query("""
                     SELECT state, actor_id, recorded_at FROM renewal_history WHERE renewal_id = ? ORDER BY id
                     """, (rs, index) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant()), id);
+            var votes = votes(id);
+            Instant myVotedEnd = votes.stream().filter(vote -> vote.reviewer().equals(actor.userId()))
+                    .map(Vote::end).findFirst().orElse(null);
             URI environment = URI.create(issuer).resolve("/app/orgs/" + row.org() + "/environments/" + row.env());
             return new Detail(row.org(), row.env(), publication.label(), row.requester(), row.state(), row.generation(),
                     row.revision(), row.currentEnd(), row.requestedEnd(), approvedEnd, row.predecessor(),
                     environment, mine, !mine && publication.published() && policy.review() && row.state().equals("Pending"),
                     mine && policy.withdrawOwn() && AccessRequests.Action.WITHDRAW.accepts(row.state()), history,
                     row.evidence().status(), row.evidence().generation(), row.evidence().revision(), row.evidence().end(),
-                    approvalElapsed, row.reviewPolicy());
+                    approvalElapsed, row.reviewPolicy(), votes, myVotedEnd);
         });
     }
+
+    static final class ApprovalCheckUnavailable extends RuntimeException {}
+
+    private record ApprovalCheck(OffsetDateTime end, List<String> candidates) {}
 
     boolean act(SottoIdentity actor, UUID id, AccessRequests.Action action, Instant approvedEnd) {
         Renewal ref = lookup(id, false);
@@ -207,22 +239,92 @@ class RenewalRequests {
         var policy = policy(actor, member);
         require(action == AccessRequests.Action.WITHDRAW ? policy.withdrawOwn() : policy.review());
         if (!action.accepts(ref.state())) return false;
+        if (action == AccessRequests.Action.DECLINE && ref.reviewPolicy().reviewerThreshold() > 1) {
+            switch (connections.reviewerThreshold(ref.org(), member.activeAttempt(), ref.env(), ref.requester(),
+                    1, List.of(actor.userId()))) {
+                case INSUFFICIENT -> throw new AccessRequests.EligibilityDenied();
+                case TEMPORARILY_UNKNOWN -> throw new MetadataUnavailable();
+                case SUFFICIENT -> { }
+            }
+        }
         boolean approving = action == AccessRequests.Action.APPROVE;
         var grant = approving ? observe(member, ref.env(), ref.requester()) : null;
-        return transaction.execute(tx -> {
+        var check = transaction.execute(tx -> {
             connections.lockActive(member);
             Publication publication = publication(ref.org(), ref.env(), true);
             Renewal row = lookup(id, true);
-            if (!action.accepts(row.state()) || !publication.published() && action != AccessRequests.Action.WITHDRAW) return false;
-            var now = databaseNow();
-            var end = timestamp(approvedEnd);
-            if (approving) {
-                if (!baseline(row, grant) || !renewable(grant, now.toInstant()))
-                    throw new Invalid("The temporary grant changed or is no longer available for renewal.");
-                requireExtension(end, row.currentEnd(), now);
+            if (!action.accepts(row.state()) || !publication.published() && action != AccessRequests.Action.WITHDRAW) {
+                return null;
             }
-            return transition(row, action.outcome, actor.userId(), now, approving ? end : null, null);
+            var now = databaseNow();
+            if (!approving) {
+                return transition(row, action.outcome, actor.userId(), now, null, null)
+                        ? new ApprovalCheck(null, List.of()) : null;
+            }
+            if (!baseline(row, grant) || !renewable(grant, now.toInstant())) {
+                throw new Invalid("The temporary grant changed or is no longer available for renewal.");
+            }
+            var recorded = votes(id);
+            var existing = recorded.stream().filter(vote -> vote.reviewer().equals(actor.userId()))
+                    .findFirst().orElse(null);
+            var end = timestamp(existing == null ? approvedEnd : existing.end());
+            requireExtension(end, row.currentEnd(), now);
+            if (existing == null) {
+                if (recorded.size() >= MAX_RECORDED_VOTES) {
+                    throw new Invalid("This renewal has reached its vote limit. The requester can withdraw and submit a new renewal.");
+                }
+                db.update("""
+                        INSERT INTO renewal_reviewer_votes (renewal_id, reviewer_id, approved_at, approved_end_at)
+                        VALUES (?, ?, ?, ?)
+                        """, id, actor.userId(), now, end);
+            }
+            if (row.reviewPolicy().reviewerThreshold() == 1) {
+                return transition(row, action.outcome, actor.userId(), now, end, null)
+                        ? new ApprovalCheck(null, List.of()) : null;
+            }
+            var candidates = votes(id).stream().filter(vote -> vote.end().equals(end.toInstant()))
+                    .map(Vote::reviewer).toList();
+            return new ApprovalCheck(end, candidates);
         });
+        if (check == null) return false;
+        int threshold = ref.reviewPolicy().reviewerThreshold();
+        if (check.candidates().size() < threshold) return true;
+        ReviewerThreshold eligibility;
+        try {
+            eligibility = connections.reviewerThreshold(ref.org(), member.activeAttempt(), ref.env(), ref.requester(),
+                    threshold, check.candidates());
+        } catch (MetadataUnavailable unavailable) {
+            throw new ApprovalCheckUnavailable();
+        }
+        return switch (eligibility) {
+            case INSUFFICIENT -> true;
+            case TEMPORARILY_UNKNOWN -> throw new ApprovalCheckUnavailable();
+            case SUFFICIENT -> finaliseApproval(member, ref, actor.userId(), check.end());
+        };
+    }
+
+    private boolean finaliseApproval(Member member, Renewal ref, String reviewer, OffsetDateTime end) {
+        var grant = observe(member, ref.env(), ref.requester());
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            Publication publication = publication(ref.org(), ref.env(), true);
+            Renewal row = lookup(ref.id(), true);
+            if (!row.state().equals("Pending") || !publication.published()) return false;
+            var now = databaseNow();
+            if (!baseline(row, grant) || !renewable(grant, now.toInstant())) {
+                throw new Invalid("The temporary grant changed or is no longer available for renewal.");
+            }
+            requireExtension(end, row.currentEnd(), now);
+            return transition(row, "Approved", reviewer, now, end, null);
+        });
+    }
+
+    private List<Vote> votes(UUID id) {
+        return db.query("""
+                SELECT reviewer_id, approved_at, approved_end_at FROM renewal_reviewer_votes
+                WHERE renewal_id = ? ORDER BY approved_at, reviewer_id
+                """, (rs, index) -> new Vote(rs.getString(1), instant(rs.getTimestamp(2)),
+                        instant(rs.getTimestamp(3))), id);
     }
 
     @Scheduled(fixedDelay = 5000, initialDelay = 5000)
@@ -269,16 +371,18 @@ class RenewalRequests {
                     WHERE issuer = ? AND org_id = ? AND active_attempt = ? AND NOT purge_confirmed FOR SHARE
                     """, (ResultSet rs) -> rs.next(), issuer, row.org(), check.activeAttempt()))) return;
             Publication publication = publication(row.org(), row.env(), true);
+            Renewal current = lookup(id, true);
+            if (!current.state().equals("Pending") && !current.state().equals("Approved")) return;
             if (!publication.published()) {
-                transition(row, "Closed", null, databaseNow(), null, null);
+                transition(current, "Closed", null, databaseNow(), null, null);
                 return;
             }
             if (confirmed == null) return;
             if (!known) {
-                transition(row, "Superseded", null, databaseNow(), null, confirmed);
+                transition(current, "Superseded", null, databaseNow(), null, confirmed);
                 return;
             }
-            Instant approved = row.state().equals("Approved") ? approvedEnd(id) : null;
+            Instant approved = current.state().equals("Approved") ? approvedEnd(id) : null;
             String state = null;
             boolean newerDeadline = dated(grant) && grant.deadlineRevision() != null && grant.deadlineRevision() > row.revision();
             if (approved != null && sameGeneration && newerDeadline && approved.equals(confirmed.end())) {
@@ -287,7 +391,7 @@ class RenewalRequests {
                     || newerDeadline) {
                 state = "Superseded";
             }
-            if (state != null) transition(row, state, null, databaseNow(), null, confirmed);
+            if (state != null) transition(current, state, null, databaseNow(), null, confirmed);
         });
     }
 
@@ -315,7 +419,7 @@ class RenewalRequests {
         Renewal row = db.query("""
                 SELECT r.id, r.org_id, r.env_id, r.requester_id, r.state, r.grant_generation, r.deadline_revision,
                     r.grant_end_at, r.requested_end_at, r.predecessor_request_id,
-                    r.observed_status, r.observed_generation, r.observed_revision, r.observed_end_at, p.version, p.review_instructions
+                    r.observed_status, r.observed_generation, r.observed_revision, r.observed_end_at, p.version, p.review_instructions, p.reviewer_threshold
                 FROM access_renewal_requests r JOIN available_organisation_connections c USING (issuer, org_id)
                 LEFT JOIN environment_review_policies p ON (p.issuer, p.org_id, p.env_id, p.version)
                     = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
@@ -326,7 +430,7 @@ class RenewalRequests {
                             rs.getString(5), rs.getLong(6), rs.getLong(7), rs.getTimestamp(8).toInstant(),
                             rs.getTimestamp(9).toInstant(), rs.getObject(10, UUID.class),
                             new Evidence(rs.getString(11), rs.getObject(12, Long.class), rs.getObject(13, Long.class),
-                                    instant(rs.getTimestamp(14))), RequestReviewPolicy.read(rs, 15));
+                                    instant(rs.getTimestamp(14))), RequestReviewPolicy.readWithThreshold(rs, 15));
                 }, issuer, id);
         if (row == null) throw new AccessRequests.Missing();
         return row;
@@ -398,7 +502,7 @@ class RenewalRequests {
     }
 
     private OffsetDateTime databaseNow() {
-        return db.queryForObject("SELECT clock_timestamp()", (rs, row) -> rs.getObject(1, OffsetDateTime.class));
+        return db.queryForObject("SELECT clock_timestamp()", (rs, row) -> rs.getObject(1, OffsetDateTime.class).truncatedTo(ChronoUnit.MICROS));
     }
 
     private static String statusName(Enum<?> status) {

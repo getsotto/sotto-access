@@ -61,9 +61,29 @@
         <a th:href="${renewal.environmentUrl}">Open environment in Sotto</a>
     </section>
     <p th:if="${renewal.state == 'Superseded'}">The original grant or its deadline changed. This renewal can no longer be applied.</p>
+    <section th:if="${renewal.reviewPolicy.reviewerThreshold() > 1}">
+        <h2>Approvals</h2>
+        <p th:text="|${renewal.reviewPolicy.reviewerThreshold()} eligible reviewers must approve the same deadline.|"></p>
+        <ul th:unless="${renewal.votes.isEmpty()}">
+            <li th:each="vote : ${renewal.votes}">
+                <span th:text="${vote.reviewer}"></span> approved the deadline
+                <time th:datetime="${vote.end}" th:text="${vote.end}"></time>
+                on <time th:datetime="${vote.at}" th:text="${vote.at}"></time>.
+            </li>
+        </ul>
+        <p th:if="${renewal.state == 'Pending' and renewal.voteLimitReached()}">This renewal has reached its limit of 50 votes.
+            Reviewers with a recorded vote can check approvals again. The requester can withdraw and submit a new renewal.</p>
+        <p th:if="${renewal.state == 'Pending' and !renewal.voteLimitReached() and !renewal.votes.isEmpty()}">Each reviewer’s vote stays on record.
+            If no deadline can receive enough matching approvals, the requester can withdraw and submit a new renewal.</p>
+    </section>
+    <p th:if="${approvalCheckError}" role="alert" th:text="${approvalCheckError}"></p>
     <p id="approval-end-error" th:if="${endError}" role="alert" th:text="${endError}"></p>
     <th:block th:if="${renewal.canReview}">
-        <form method="post" class="publication" th:action="${actionPath}">
+        <form th:if="${renewal.myVotedEnd != null}" method="post" th:action="${actionPath}">
+            <input type="hidden" name="approvedEnd" th:value="${renewal.myVotedEnd}">
+            <button type="submit" name="action" value="approve">Check approvals again</button>
+        </form>
+        <form th:if="${renewal.myVotedEnd == null and !renewal.voteLimitReached()}" method="post" class="publication" th:action="${actionPath}">
             <label for="approved-end">Approved new deadline</label>
             <small id="approved-end-help">Enter an ISO 8601 date and time with a UTC offset.</small>
             <input id="approved-end" name="approvedEnd" type="text" required

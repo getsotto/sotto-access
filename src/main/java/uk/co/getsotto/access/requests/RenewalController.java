@@ -98,6 +98,11 @@ class RenewalController {
                 redirect.addFlashAttribute("renewalNotice", "Access skipped your action because the renewal had already changed.");
             }
             return redirect(id, page);
+        } catch (RenewalRequests.ApprovalCheckUnavailable unavailable) {
+            var view = detailPage(id, page, actor);
+            view.setStatus(HttpStatus.SERVICE_UNAVAILABLE);
+            return view.addObject("approvalCheckError",
+                    "Your vote is recorded. Reviewer eligibility could not be checked. Try checking approvals again shortly.");
         } catch (DateTimeParseException | RenewalRequests.Invalid invalid) {
             var view = detailPage(id, page, actor);
             view.setStatus(HttpStatus.BAD_REQUEST);

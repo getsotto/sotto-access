@@ -16,6 +16,8 @@
             <a th:href="${page > 1} ? @{/renewals/{id}(id=${entry.id},page=${page})} : @{/renewals/{id}(id=${entry.id})}"
                th:text="${entry.label}"></a>
             · <span th:text="${entry.requester}"></span>
+            <span th:if="${entry.reviewerThreshold > 1}"
+                  th:text="| · Votes recorded: ${entry.recordedApprovals}. Matching eligible approvals needed: ${entry.reviewerThreshold}.|"></span>
         </li>
     </ul>
     <nav aria-label="Renewal review pages" th:if="${page > 1 or queue.hasNext}">
