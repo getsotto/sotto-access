@@ -80,6 +80,54 @@ class RenewalRequestsPostgresIT {
     }
 
     @Test
+    void submissionRejectsAStaleGenerationOrRevision() {
+        observe(43L, 1L, CURRENT);
+
+        assertThatThrownBy(() -> renewals.submit(requester, "org", "dev", EXTENDED, 42L, 1L))
+                .isInstanceOf(RenewalRequests.Invalid.class);
+        assertThatThrownBy(() -> renewals.submit(requester, "org", "dev", EXTENDED, 43L, 0L))
+                .isInstanceOf(RenewalRequests.Invalid.class);
+        assertThat(renewals.inspect(requester, "org", "dev").openId()).isNull();
+
+        UUID id = renewals.submit(requester, "org", "dev", EXTENDED, 43L, 1L);
+        assertThat(renewals.detail(requester, id).generation()).isEqualTo(43L);
+        assertThat(renewals.detail(requester, id).revision()).isEqualTo(1L);
+    }
+
+    @Test
+    void comparesObservedDeadlinesAtStoragePrecisionAndKeepsTerminalEvidence() {
+        observe(42L, 0L, CURRENT.plusNanos(999));
+        UUID id = renewals.submit(requester, "org", "dev", EXTENDED, 42L, 0L);
+        assertThat(renewals.act(reviewer, id, APPROVE, EXTENDED)).isTrue();
+
+        observe(42L, 1L, EXTENDED.plusNanos(999));
+        renewals.reconcile();
+        var detail = renewals.detail(requester, id);
+        assertThat(detail.state()).isEqualTo("Fulfilled");
+        assertThat(detail.observedStatus()).isEqualTo("scheduled");
+        assertThat(detail.observedGeneration()).isEqualTo(42L);
+        assertThat(detail.observedRevision()).isEqualTo(1L);
+        assertThat(detail.observedEnd()).isEqualTo(EXTENDED);
+        assertThat(detail.approvalElapsed()).isFalse();
+    }
+
+    @Test
+    void detailReportsAnElapsedApprovalUsingDatabaseTime() {
+        UUID id = renewals.submit(requester, "org", "dev", EXTENDED);
+        db.update("UPDATE access_renewal_requests SET state = 'Approved' WHERE id = ?", id);
+        db.update("""
+                INSERT INTO renewal_history (renewal_id, state, actor_id, recorded_at, approved_end_at)
+                SELECT ?, 'Approved', 'reviewer', now() - interval '2 minutes', now() - interval '1 minute'
+                """, id);
+
+        var detail = renewals.detail(requester, id);
+        assertThat(detail.state()).isEqualTo("Approved");
+        assertThat(detail.approvedEnd()).isNotNull();
+        assertThat(detail.approvalElapsed()).isTrue();
+        assertThat(detail.observedStatus()).isNull();
+    }
+
+    @Test
     void closesOnlyOnConfirmedExtensionAndAllowsTheNextRenewal() {
         UUID id = renewals.submit(requester, "org", "dev", EXTENDED);
         assertThat(renewals.submit(requester, "org", "dev", EXTENDED.plusSeconds(60))).isEqualTo(id);
@@ -121,7 +169,12 @@ class RenewalRequestsPostgresIT {
         observe(43L, 1L, EXTENDED);
         renewals.reconcile();
 
-        assertThat(renewals.detail(requester, id).state()).isEqualTo("Superseded");
+        var detail = renewals.detail(requester, id);
+        assertThat(detail.state()).isEqualTo("Superseded");
+        assertThat(detail.observedStatus()).isEqualTo("scheduled");
+        assertThat(detail.observedGeneration()).isEqualTo(43L);
+        assertThat(detail.observedRevision()).isEqualTo(1L);
+        assertThat(detail.observedEnd()).isEqualTo(EXTENDED);
     }
 
     @ParameterizedTest
@@ -140,7 +193,12 @@ class RenewalRequestsPostgresIT {
         renewals.reconcile();
         assertThat(renewals.detail(requester, id).state()).isEqualTo("Approved");
         renewals.reconcile();
-        assertThat(renewals.detail(requester, id).state()).isEqualTo("Superseded");
+        var detail = renewals.detail(requester, id);
+        assertThat(detail.state()).isEqualTo("Superseded");
+        assertThat(detail.observedStatus()).isEqualTo(status == GrantStatus.ABSENT ? "absent" : "requester_left");
+        assertThat(detail.observedGeneration()).isNull();
+        assertThat(detail.observedRevision()).isNull();
+        assertThat(detail.observedEnd()).isNull();
     }
 
     @Test

@@ -29,7 +29,27 @@
         </th:block>
     </dl>
     <a th:if="${renewal.predecessorId != null}" th:href="@{/requests/{id}(id=${renewal.predecessorId})}">Original access request</a>
-    <section th:if="${renewal.state == 'Approved'}">
+    <section th:if="${renewal.observedStatus() != null or renewal.observedGeneration() != null
+                     or renewal.observedRevision() != null or renewal.observedEnd() != null}">
+        <h2>Grant observed in Sotto</h2>
+        <dl>
+            <th:block th:if="${renewal.observedStatus() != null}">
+                <dt>Observed status</dt><dd th:text="${renewal.observedStatus()}"></dd>
+            </th:block>
+            <th:block th:if="${renewal.observedGeneration() != null}">
+                <dt>Observed grant generation</dt><dd th:text="${renewal.observedGeneration()}"></dd>
+            </th:block>
+            <th:block th:if="${renewal.observedRevision() != null}">
+                <dt>Observed deadline revision</dt><dd th:text="${renewal.observedRevision()}"></dd>
+            </th:block>
+            <th:block th:if="${renewal.observedEnd() != null}">
+                <dt>Observed grant deadline</dt>
+                <dd><time th:datetime="${renewal.observedEnd()}" th:text="${renewal.observedEnd()}"></time></dd>
+            </th:block>
+        </dl>
+    </section>
+    <p th:if="${renewal.approvalElapsed()}">The approved deadline has passed. This approval can no longer be applied.</p>
+    <section th:if="${renewal.state == 'Approved' and !renewal.approvalElapsed()}">
         <h2>Awaiting extension in Sotto</h2>
         <p>Approval records the terms in Access. To apply the renewal, extend the existing grant for this
             requester and generation in Sotto to the approved deadline. Access will show fulfilment once Sotto confirms it.</p>

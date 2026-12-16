@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -55,10 +56,20 @@ class RenewalRequests {
     record Detail(String org, String environment, String label, String requester, String state,
                   long generation, long revision, Instant currentEnd, Instant requestedEnd, Instant approvedEnd,
                   UUID predecessorId, URI environmentUrl, boolean mine, boolean canReview, boolean canWithdraw,
-                  List<Event> history) {}
+                  List<Event> history, String observedStatus, Long observedGeneration, Long observedRevision,
+                  Instant observedEnd, boolean approvalElapsed) {
+        Detail(String org, String environment, String label, String requester, String state,
+               long generation, long revision, Instant currentEnd, Instant requestedEnd, Instant approvedEnd,
+               UUID predecessorId, URI environmentUrl, boolean mine, boolean canReview, boolean canWithdraw,
+               List<Event> history) {
+            this(org, environment, label, requester, state, generation, revision, currentEnd, requestedEnd, approvedEnd,
+                    predecessorId, environmentUrl, mine, canReview, canWithdraw, history, null, null, null, null, false);
+        }
+    }
     private record Publication(String label, long version, boolean published) {}
     private record Renewal(UUID id, String org, String env, String requester, String state, long generation, long revision,
-                           Instant currentEnd, Instant requestedEnd, Instant approvedEnd, UUID predecessor) {}
+                           Instant currentEnd, Instant requestedEnd, UUID predecessor, Evidence evidence) {}
+    private record Evidence(String status, Long generation, Long revision, Instant end) {}
     static final class Invalid extends RuntimeException {
         Invalid(String message) { super(message); }
     }
@@ -77,6 +88,14 @@ class RenewalRequests {
     }
 
     UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd) {
+        return submit(actor, org, env, requestedEnd, null, null);
+    }
+
+    UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd, long generation, long revision) {
+        return submit(actor, org, env, requestedEnd, Long.valueOf(generation), Long.valueOf(revision));
+    }
+
+    private UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd, Long generation, Long revision) {
         Member member = member(actor, org);
         var policy = policy(actor, member);
         require(policy.readHistory() && policy.submit());
@@ -89,11 +108,15 @@ class RenewalRequests {
             connections.lockActive(member);
             Publication current = publication(org, env, true);
             if (!current.published() || current.version() != original.version()) throw new AccessRequests.Missing();
+            if (generation != null && (!Objects.equals(generation, grant.generation())
+                    || !Objects.equals(revision, grant.deadlineRevision()))) {
+                throw new Invalid("The temporary grant changed. Review its current deadline before submitting.");
+            }
             UUID existing = open(org, env, actor.userId());
             if (existing != null) return existing;
             var now = databaseNow();
             if (!renewable(grant, now.toInstant())) throw new Invalid("A current temporary grant is required to request a renewal.");
-            requireExtension(end, grant.deadlineAt(), now);
+            requireExtension(end, storageInstant(grant.deadlineAt()), now);
             UUID id = UUID.randomUUID();
             int inserted = db.update("""
                     INSERT INTO access_renewal_requests (id, issuer, org_id, env_id, requester_id, predecessor_request_id,
@@ -143,14 +166,19 @@ class RenewalRequests {
             connections.lockActive(member);
             Publication publication = publication(ref.org(), ref.env(), true);
             Renewal row = lookup(id, true);
+            Instant approvedEnd = approvedEnd(id);
+            boolean approvalElapsed = row.state().equals("Approved") && approvedEnd != null
+                    && !approvedEnd.isAfter(databaseNow().toInstant());
             var history = db.query("""
                     SELECT state, actor_id, recorded_at FROM renewal_history WHERE renewal_id = ? ORDER BY id
                     """, (rs, index) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant()), id);
             URI environment = URI.create(issuer).resolve("/app/orgs/" + row.org() + "/environments/" + row.env());
             return new Detail(row.org(), row.env(), publication.label(), row.requester(), row.state(), row.generation(),
-                    row.revision(), row.currentEnd(), row.requestedEnd(), row.approvedEnd(), row.predecessor(),
+                    row.revision(), row.currentEnd(), row.requestedEnd(), approvedEnd, row.predecessor(),
                     environment, mine, !mine && publication.published() && policy.review() && row.state().equals("Pending"),
-                    mine && policy.withdrawOwn() && AccessRequests.Action.WITHDRAW.accepts(row.state()), history);
+                    mine && policy.withdrawOwn() && AccessRequests.Action.WITHDRAW.accepts(row.state()), history,
+                    row.evidence().status(), row.evidence().generation(), row.evidence().revision(), row.evidence().end(),
+                    approvalElapsed);
         });
     }
 
@@ -177,7 +205,7 @@ class RenewalRequests {
                     throw new Invalid("The temporary grant changed or is no longer available for renewal.");
                 requireExtension(end, row.currentEnd(), now);
             }
-            return transition(row, action.outcome, actor.userId(), now, approving ? end : null);
+            return transition(row, action.outcome, actor.userId(), now, approving ? end : null, null);
         });
     }
 
@@ -207,13 +235,18 @@ class RenewalRequests {
         boolean sameGeneration = Objects.equals(grant.generation(), row.generation());
         boolean known = grant.supported() && grant.generation() != null && grant.status() != DeadlineStatus.UNAVAILABLE
                 && (grant.status() != DeadlineStatus.REMOVED || sameGeneration);
-        boolean absent = false;
-        if (!known) {
+        Evidence evidence = null;
+        if (known) {
+            evidence = new Evidence(statusName(grant.status()), grant.generation(), grant.deadlineRevision(),
+                    storageInstant(grant.deadlineAt()));
+        } else {
             var presence = connections.checkGrant(row.org(), row.env(), row.requester());
             if (!check.activeAttempt().equals(presence.activeAttempt())) return;
-            absent = presence.status() == GrantStatus.ABSENT || presence.status() == GrantStatus.REQUESTER_LEFT;
+            if (presence.status() == GrantStatus.ABSENT || presence.status() == GrantStatus.REQUESTER_LEFT) {
+                evidence = new Evidence(statusName(presence.status()), null, null, null);
+            }
         }
-        boolean revocationConfirmed = absent;
+        Evidence confirmed = evidence;
         transaction.executeWithoutResult(tx -> {
             if (!Boolean.TRUE.equals(db.query("""
                     SELECT 1 FROM available_organisation_connections
@@ -221,30 +254,36 @@ class RenewalRequests {
                     """, (ResultSet rs) -> rs.next(), issuer, row.org(), check.activeAttempt()))) return;
             Publication publication = publication(row.org(), row.env(), true);
             if (!publication.published()) {
-                transition(row, "Closed", null, databaseNow(), null);
+                transition(row, "Closed", null, databaseNow(), null, null);
                 return;
             }
-            if (revocationConfirmed) {
-                transition(row, "Superseded", null, databaseNow(), null);
+            if (confirmed == null) return;
+            if (!known) {
+                transition(row, "Superseded", null, databaseNow(), null, confirmed);
                 return;
             }
-            if (!known) return;
+            Instant approved = row.state().equals("Approved") ? approvedEnd(id) : null;
             String state = null;
-            if (row.approvedEnd() != null && row.state().equals("Approved") && sameGeneration && dated(grant)
-                    && grant.deadlineRevision() != null && grant.deadlineRevision() > row.revision()
-                    && row.approvedEnd().equals(grant.deadlineAt())) {
+            boolean newerDeadline = dated(grant) && grant.deadlineRevision() != null && grant.deadlineRevision() > row.revision();
+            if (approved != null && sameGeneration && newerDeadline && approved.equals(confirmed.end())) {
                 state = "Fulfilled";
             } else if (!sameGeneration || grant.status() == DeadlineStatus.REMOVED || grant.status() == DeadlineStatus.PERMANENT
-                    || dated(grant) && grant.deadlineRevision() != null && grant.deadlineRevision() > row.revision()) {
+                    || newerDeadline) {
                 state = "Superseded";
             }
-            if (state != null) transition(row, state, null, databaseNow(), null);
+            if (state != null) transition(row, state, null, databaseNow(), null, confirmed);
         });
     }
 
-    private boolean transition(Renewal row, String state, String actor, OffsetDateTime now, OffsetDateTime approvedEnd) {
-        int changed = db.update("UPDATE access_renewal_requests SET state = ? WHERE issuer = ? AND id = ? AND state = ?",
-                state, issuer, row.id(), row.state());
+    private boolean transition(Renewal row, String state, String actor, OffsetDateTime now, OffsetDateTime approvedEnd,
+            Evidence evidence) {
+        var observation = evidence == null ? row.evidence() : evidence;
+        int changed = db.update("""
+                UPDATE access_renewal_requests
+                SET state = ?, observed_status = ?, observed_generation = ?, observed_revision = ?, observed_end_at = ?
+                WHERE issuer = ? AND id = ? AND state = ?
+                """, state, observation.status(), observation.generation(), observation.revision(),
+                timestamp(observation.end()), issuer, row.id(), row.state());
         if (changed == 0) return false;
         append(row.id(), state, actor, now, approvedEnd);
         return true;
@@ -259,20 +298,26 @@ class RenewalRequests {
     private Renewal lookup(UUID id, boolean lock) {
         Renewal row = db.query("""
                 SELECT r.id, r.org_id, r.env_id, r.requester_id, r.state, r.grant_generation, r.deadline_revision,
-                    r.grant_end_at, r.requested_end_at, h.approved_end_at, r.predecessor_request_id
+                    r.grant_end_at, r.requested_end_at, r.predecessor_request_id,
+                    r.observed_status, r.observed_generation, r.observed_revision, r.observed_end_at
                 FROM access_renewal_requests r JOIN available_organisation_connections c USING (issuer, org_id)
-                LEFT JOIN renewal_history h ON h.renewal_id = r.id AND h.state = 'Approved'
                 WHERE r.issuer = ? AND r.id = ? AND NOT c.purge_confirmed
                 """ + (lock ? "FOR UPDATE OF r" : ""), rs -> {
                     if (!rs.next()) return null;
-                    Timestamp approved = rs.getTimestamp(10);
                     return new Renewal(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
                             rs.getString(5), rs.getLong(6), rs.getLong(7), rs.getTimestamp(8).toInstant(),
-                            rs.getTimestamp(9).toInstant(), approved == null ? null : approved.toInstant(),
-                            rs.getObject(11, UUID.class));
+                            rs.getTimestamp(9).toInstant(), rs.getObject(10, UUID.class),
+                            new Evidence(rs.getString(11), rs.getObject(12, Long.class), rs.getObject(13, Long.class),
+                                    instant(rs.getTimestamp(14))));
                 }, issuer, id);
         if (row == null) throw new AccessRequests.Missing();
         return row;
+    }
+
+    private Instant approvedEnd(UUID id) {
+        return db.query("""
+                SELECT approved_end_at FROM renewal_history WHERE renewal_id = ? AND state = 'Approved'
+                """, rs -> rs.next() ? instant(rs.getTimestamp(1)) : null, id);
     }
 
     private UUID open(String org, String env, String requester) {
@@ -321,12 +366,12 @@ class RenewalRequests {
 
     private static boolean renewable(DeadlineObservation grant, Instant now) {
         return grant.supported() && grant.status() == DeadlineStatus.SCHEDULED && grant.generation() != null
-                && grant.deadlineRevision() != null && grant.deadlineAt() != null && grant.deadlineAt().isAfter(now);
+                && grant.deadlineRevision() != null && grant.deadlineAt() != null && storageInstant(grant.deadlineAt()).isAfter(now);
     }
 
     private static boolean baseline(Renewal row, DeadlineObservation grant) {
         return Objects.equals(grant.generation(), row.generation()) && Objects.equals(grant.deadlineRevision(), row.revision())
-                && row.currentEnd().equals(grant.deadlineAt());
+                && row.currentEnd().equals(storageInstant(grant.deadlineAt()));
     }
 
     private static void requireExtension(OffsetDateTime end, Instant current, OffsetDateTime now) {
@@ -338,10 +383,22 @@ class RenewalRequests {
         return db.queryForObject("SELECT clock_timestamp()", (rs, row) -> rs.getObject(1, OffsetDateTime.class));
     }
 
+    private static String statusName(Enum<?> status) {
+        return status.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static Instant instant(Timestamp value) {
+        return value == null ? null : value.toInstant();
+    }
+
+    private static Instant storageInstant(Instant instant) {
+        return instant == null ? null : instant.truncatedTo(ChronoUnit.MICROS);
+    }
+
     private static OffsetDateTime timestamp(Instant end) {
         if (end == null) return null;
         try {
-            return end.truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
+            return storageInstant(end).atOffset(ZoneOffset.UTC);
         } catch (java.time.DateTimeException invalid) {
             throw new Invalid("Choose a valid renewal deadline.");
         }

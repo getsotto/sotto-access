@@ -44,9 +44,11 @@ class RenewalController {
 
     @PostMapping(path = INTAKE, consumes = "application/x-www-form-urlencoded")
     ModelAndView submit(@PathVariable String org, @PathVariable String environment,
-            @RequestParam(defaultValue = "") String requestedEnd, @AuthenticationPrincipal SottoIdentity actor) {
+            @RequestParam(defaultValue = "") String requestedEnd,
+            @RequestParam long grantGeneration, @RequestParam long deadlineRevision,
+            @AuthenticationPrincipal SottoIdentity actor) {
         try {
-            var id = renewals.submit(actor, org, environment, end(requestedEnd));
+            var id = renewals.submit(actor, org, environment, end(requestedEnd), grantGeneration, deadlineRevision);
             return redirect(id, 1);
         } catch (DateTimeParseException | RenewalRequests.Invalid invalid) {
             var view = intakePage(org, environment, actor);
