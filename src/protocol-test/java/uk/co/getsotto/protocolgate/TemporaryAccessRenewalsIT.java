@@ -70,8 +70,7 @@ class TemporaryAccessRenewalsIT {
                 URI intake = URI.create(page + "/renewals");
                 var form = signInAt(requesterWeb, requester, intake);
                 URI editor = URI.create(page + "/review-policy");
-                var edit = request(ownerWeb, editor, null);
-                assertThat(edit.statusCode()).isEqualTo(200);
+                var edit = signInAt(ownerWeb, owner, editor);
                 var preview = editPolicy(ownerWeb, editor, edit.body(), "preview", "Link the Development ticket.");
                 assertThat(preview.statusCode()).isEqualTo(200);
                 assertThat(preview.body()).contains("Link the Development ticket.");

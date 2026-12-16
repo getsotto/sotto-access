@@ -26,7 +26,7 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final String AWAITING_GRANT_PAGE = "awaitingGrantPage";
     private static final Pattern PAGE_VALUE = Pattern.compile(PAGE_NUMBER);
     private static final Pattern SEARCH_RETURN_PATH = Pattern.compile(
-            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + "(?:/(?:edit-label|unpublish))?)?)");
+            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + "(?:/(?:edit-label|review-policy|unpublish))?)?)");
     private static final Pattern CATALOGUE_SEARCH_RETURN = Pattern.compile(
             SEARCH_RETURN_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
@@ -34,7 +34,7 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next)");
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + RENEWAL_PATH + "|" + ORGANISATION
-                    + "(?:reviews(?:/awaiting-grant|/renewals)?|my-requests(?:/completed)?|notifications|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label|renewals))?)?))"
+                    + "(?:reviews(?:/awaiting-grant|/renewals)?|my-requests(?:/completed)?|notifications|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label|review-policy|renewals))?)?))"
                     + "(?:[?]page=" + PAGE_NUMBER + ")?");
     private final SottoRegistration registration;
 
