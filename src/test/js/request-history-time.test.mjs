@@ -23,6 +23,10 @@ function sessionStorage() {
 function requestTimeView(storage = sessionStorage()) {
     const times = instants.map((dateTime, index) => ({ dateTime, textContent: utc[index] }));
     const digestDay = { dateTime: "2026-12-09", textContent: "9 Dec 2026" };
+    const deadline = {
+        dateTime: "2026-12-09T01:15:12.123456Z",
+        textContent: "2026-12-09T01:15:12.123456Z"
+    };
     let timeZone = "America/Los_Angeles";
     let change;
     let pageShow;
@@ -47,7 +51,7 @@ function requestTimeView(storage = sessionStorage()) {
                 return control;
             },
             querySelectorAll(selector) {
-                assert.equal(selector, "main time[datetime]");
+                assert.equal(selector, "main time[datetime]:not([data-exact-time])");
                 return [...times, digestDay];
             }
         },
@@ -74,6 +78,7 @@ function requestTimeView(storage = sessionStorage()) {
         toggle,
         times,
         digestDay,
+        deadline,
         text: () => times.map((time) => time.textContent),
         setTimeZone(value) {
             timeZone = value;
@@ -148,4 +153,11 @@ test("the UTC digest day stays fixed when notices switch to local time", () => {
     view.chooseLocalTime(true);
     assert.deepEqual(view.text(), local);
     assert.equal(view.digestDay.textContent, "9 Dec 2026");
+});
+
+test("exact grant deadlines retain all fractional digits when local time is enabled", () => {
+    const view = requestTimeView();
+    view.chooseLocalTime(true);
+    assert.deepEqual(view.text(), local);
+    assert.equal(view.deadline.textContent, "2026-12-09T01:15:12.123456Z");
 });

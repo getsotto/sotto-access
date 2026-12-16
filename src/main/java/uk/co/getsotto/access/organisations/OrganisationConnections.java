@@ -235,6 +235,20 @@ public class OrganisationConnections {
         return withActive(org, (attempt, token) -> new GrantCheck(attempt, sotto.grantStatus(org, token, environment, requester)));
     }
 
+    public record DeadlineCheck(UUID activeAttempt, ConnectionApi.DeadlineObservation observation) {}
+
+    public boolean temporarySupported(String org, UUID expectedAttempt, String environment, String requester) {
+        return withActive(org, (attempt, token) -> {
+            if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();
+            return sotto.grantDeadlineStatus(org, token, environment, requester, null).supported();
+        });
+    }
+
+    public DeadlineCheck checkGrantDeadline(String org, String environment, String requester, Long trackedGeneration) {
+        return withActive(org, (attempt, token) -> new DeadlineCheck(attempt,
+                sotto.grantDeadlineStatus(org, token, environment, requester, trackedGeneration)));
+    }
+
     public ReadinessCheck readiness(String org, SottoIdentity actor, String environment) {
         return withActive(org, actor, (attempt, token) -> {
             var facts = sotto.readiness(org, token, actor.userId(), environment);
