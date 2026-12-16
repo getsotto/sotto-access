@@ -117,11 +117,13 @@ class SottoLogin {
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/orgs/{org}/connection",
                         "/orgs/{org}/environments", "/orgs/{org}/environments/{env}", "/orgs/{org}/environments/{env}/unpublish",
                         "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/reviews", "/orgs/{org}/reviews/next",
-                        "/orgs/{org}/reviews/awaiting-grant", "/orgs/{org}/my-requests",
+                        "/orgs/{org}/reviews/awaiting-grant", "/orgs/{org}/reviews/renewals",
+                        "/orgs/{org}/environments/{env}/renewals", "/renewals/{id}", "/orgs/{org}/my-requests",
                         "/orgs/{org}/my-requests/completed", "/orgs/{org}/dashboard", "/orgs/{org}/notifications", "/requests/{id}").authenticated()
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/orgs/{org}/environments",
                         "/orgs/{org}/environments/{env}/requests", "/orgs/{org}/environments/{env}/unpublish",
-                        "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/notifications", "/requests/{id}/actions").authenticated());
+                        "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/notifications", "/requests/{id}/actions",
+                        "/orgs/{org}/environments/{env}/renewals", "/renewals/{id}/actions").authenticated());
         return BrowserSecurity.publicShell(http)
                 .securityContext(context -> context.securityContextRepository(sessions))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, failure) ->

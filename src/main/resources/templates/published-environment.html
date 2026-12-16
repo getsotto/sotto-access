@@ -20,6 +20,9 @@
     <section th:if="${page.grantPresent}">
         <p>You already have a grant for this environment.</p>
         <a th:href="${page.environmentUrl}">Open in Sotto</a>
+        <p th:if="${page.submissionAllowed}">
+            <a th:href="@{/orgs/{org}/environments/{env}/renewals(org=${org},env=${environment})}">Renew temporary access</a>
+        </p>
     </section>
     <section th:if="${page.submissionAllowed and !page.grantPresent and !page.reviewerAvailable and (page.open == null or page.open.state == 'Pending')}">
         <p>Another admin or owner is needed to review your request.</p>
