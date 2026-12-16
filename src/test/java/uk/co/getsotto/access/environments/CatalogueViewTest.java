@@ -99,9 +99,13 @@ class CatalogueViewTest {
                         .param("attempt", attempt.toString()).param("publicationVersion", "4").param("version", "0")
                         .param("action", "preview").param("instructions", instructions))
                 .andExpect(status().isOk()).andReturn();
-        assertThat(result.getResponse().getContentAsString())
-                .contains("Reviewer preview", "&lt;script&gt;alert(1)&lt;/script&gt;", attempt.toString())
+        String html = result.getResponse().getContentAsString();
+        assertThat(html).containsPattern(
+                "<section>\\s*<h2>Reviewer preview</h2>\\s*<pre>&lt;script&gt;alert\\(1\\)&lt;/script&gt;</pre>")
                 .doesNotContain(instructions);
+        assertThat(input(html, "attempt")).contains("value=\"" + attempt + "\"");
+        assertThat(input(html, "publicationVersion")).contains("value=\"4\"");
+        assertThat(input(html, "version")).contains("value=\"0\"");
     }
 
     @Test
