@@ -25,13 +25,17 @@
         </p>
     </section>
     <section th:if="${page.submissionAllowed and !page.grantPresent and !page.reviewerAvailable and (page.open == null or page.open.state == 'Pending')}">
-        <p>Another admin or owner is needed to review your request.</p>
+        <p th:if="${page.reviewPolicy.reviewerThreshold() == 1}">Another admin or owner is needed to review your request.</p>
+        <p th:if="${page.reviewPolicy.reviewerThreshold() > 1}"
+           th:text="${page.problem ?: 'Sotto could not confirm enough eligible reviewers for this request.'}"></p>
         <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
     </section>
     <section th:with="policy=${page.reviewPolicy}">
         <h2>Review policy</h2>
         <p th:text="${policy.versionLabel()}"></p>
+        <p th:if="${policy.reviewerThreshold() > 1}"
+           th:text="|${policy.reviewerThreshold()} eligible reviewers must approve this request.|"></p>
         <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
     </section>
     <p th:if="${submissionError}" role="alert" th:text="${submissionError}"></p>

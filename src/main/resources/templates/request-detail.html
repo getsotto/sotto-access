@@ -65,6 +65,22 @@
     </dl>
     <p th:if="${detail.needsReviewer}">Your request is still pending. Another admin or owner is needed to review it.
         <a th:href="${detail.membersUrl}">Manage members in Sotto</a></p>
+    <section th:if="${detail.reviewProgress != null}" th:with="progress=${detail.reviewProgress}">
+        <h2>Reviewer approvals</h2>
+        <p th:text="|${progress.votes.size()} recorded · ${progress.required} eligible approvals required|"></p>
+        <p th:if="${detail.request.state == 'Pending'}">Access rechecks the recorded voters in Sotto before finalising. If a check is unavailable, an eligible reviewer can submit their recorded decision again to retry.</p>
+        <p th:if="${detail.request.state == 'Pending' and progress.limitGuidance() != null}"
+           th:text="${progress.limitGuidance()}"></p>
+        <p th:if="${detail.request.state == 'Pending' and progress.deadlineGuidance() != null}"
+           th:text="${progress.deadlineGuidance()}"></p>
+        <ol th:unless="${progress.votes.isEmpty()}">
+            <li th:each="vote : ${progress.votes}">
+                <span th:text="${vote.reviewer}"></span> ·
+                <time th:datetime="${vote.at}" th:text="${#temporals.format(vote.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+                <span th:if="${vote.approvedEnd != null}" th:text="| · Ends ${vote.approvedEnd}|"></span>
+            </li>
+        </ol>
+    </section>
     <p id="approval-end-error" th:if="${approvalEndError}" role="alert" th:text="${approvalEndError}"></p>
     <th:block th:if="${detail.canReview()}"
               th:with="actionPath=${page > 1} ? @{/requests/{id}/actions(id=${id},page=${page})} : @{/requests/{id}/actions(id=${id})}">
@@ -82,7 +98,8 @@
                        th:aria-describedby="${approvalEndError != null ? 'approval-end-error approved-end-help' : 'approved-end-help'}"
                        th:aria-invalid="${approvalEndError != null ? 'true' : null}">
             </th:block>
-            <button type="submit" name="action" value="approve">Approve request</button>
+            <button type="submit" name="action" value="approve"
+                    th:text="${detail.reviewProgress != null ? 'Record approval' : 'Approve request'}">Approve request</button>
         </form>
         <form method="post" th:action="${actionPath}" class="publication decline-request screen-only">
             <label for="decline-note">Decline note (optional)</label>
