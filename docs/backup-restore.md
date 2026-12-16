@@ -63,6 +63,19 @@ when a surviving grant differs from the approved terms. Re-establish the reviewe
 decision before resuming if the archive lacks it. Use the existing guarded restore
 checks and history retention rules for the recovered service.
 
+### Environment review policy recovery
+
+Stop all Access writers before migrating to a build that supports environment review
+policies. Resume writes with the new build only after migration 19 succeeds. Keep
+older Access instances off the upgraded database so requests created under a custom
+policy always record its version.
+
+After saving custom policies, preserve a post-upgrade Access archive before any
+rollback. Restore that archive with a compatible build to recover both the policy
+history and its request references. A pre-upgrade archive predates those records.
+If operators need to return temporarily to an older build, keep affected workflows
+paused until the preserved policy versions and requests can be recovered together.
+
 ## Track verification and recover a connection
 
 The worker checks up to 16 due organisations per scan using signed Sotto status. Each claim records a retry time before the network call. An unavailable issuer, a missing prior link or a pending deletion leaves the organisation blocked. The next attempt becomes due after one minute. Restarting Access preserves both completed work and outstanding checks.
