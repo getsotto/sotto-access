@@ -32,6 +32,9 @@
             <a th:if="${catalogue.canRelabel}"
                th:href="@{${navigation.path('/orgs/{org}/environments/{id}/edit-label', org, entry.id)}}"
                th:aria-label="|Edit label for ${entry.label} (${entry.id})|">Edit label</a>
+            <a th:if="${catalogue.canRelabel}"
+               th:href="@{${navigation.path('/orgs/{org}/environments/{id}/review-policy', org, entry.id)}}"
+               th:aria-label="|Edit review policy for ${entry.label} (${entry.id})|">Edit review policy</a>
             <a th:if="${catalogue.canUnpublish}"
                th:href="@{${navigation.path('/orgs/{org}/environments/{id}/unpublish', org, entry.id)}}"
                th:aria-label="|Unpublish ${entry.label} (${entry.id})|">Unpublish</a>

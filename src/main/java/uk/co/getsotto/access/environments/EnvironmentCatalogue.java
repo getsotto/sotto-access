@@ -1,8 +1,11 @@
 package uk.co.getsotto.access.environments;
 
 import java.net.URI;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -166,6 +169,62 @@ public class EnvironmentCatalogue {
                     WHERE issuer = ? AND org_id = ? AND env_id = ? AND published AND publication_version = ?
                     """, label, member.issuer(), member.org(), environment, version);
             if (updated == 0) throw new StaleEdit(requirePublished(member, environment));
+        });
+    }
+
+    record PolicyVersion(long version, String instructions, String author, OffsetDateTime effectiveAt) {}
+
+    record PolicyEditor(UUID attempt, PublishedLabel publication, List<PolicyVersion> history) {
+        long version() { return history.isEmpty() ? 0 : history.getFirst().version(); }
+        String instructions() { return history.isEmpty() ? null : history.getFirst().instructions(); }
+    }
+
+    record PolicyToken(UUID attempt, long publicationVersion, long version) {
+        boolean matches(PolicyEditor editor) {
+            return attempt.equals(editor.attempt()) && publicationVersion == editor.publication().version()
+                    && version == editor.version();
+        }
+    }
+
+    enum PolicyAction { PREVIEW, SAVE, RESET }
+    record PolicyResult(PolicyEditor editor, String draft, int status, String problem) {}
+
+    PolicyResult reviewPolicy(SottoIdentity actor, String org, String environment, PolicyToken token,
+            PolicyAction action, String supplied) throws Failure {
+        Member member = publicationManager(actor, org, false);
+        requireEnvironmentOwnership(member, environment);
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            var publication = db.query("""
+                    SELECT label, publication_version FROM environment_publications
+                    WHERE issuer = ? AND org_id = ? AND env_id = ? AND published FOR UPDATE
+                    """, rs -> rs.next() ? new PublishedLabel(rs.getString(1), rs.getLong(2)) : null,
+                    member.issuer(), member.org(), environment);
+            if (publication == null) throw new Missing();
+            var history = db.query("""
+                    SELECT version, review_instructions, author_id, effective_at FROM environment_review_policies
+                    WHERE issuer = ? AND org_id = ? AND env_id = ? ORDER BY version DESC
+                    """, (rs, row) -> new PolicyVersion(rs.getLong(1), rs.getString(2), rs.getString(3),
+                            rs.getObject(4, OffsetDateTime.class)), member.issuer(), member.org(), environment);
+            var editor = new PolicyEditor(member.activeAttempt(), publication, history);
+            if (token == null) return new PolicyResult(editor, editor.instructions(), 200, null);
+            if (!token.matches(editor)) {
+                return new PolicyResult(editor, supplied, 409,
+                        "The review policy or publication changed while you were editing. Check the current policy before saving again.");
+            }
+            String instructions = action == PolicyAction.RESET ? null : supplied.strip();
+            if (instructions != null && (instructions.isEmpty() || instructions.codePointCount(0, instructions.length()) > 1000
+                    || instructions.codePoints().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'))) {
+                return new PolicyResult(editor, supplied, 400, "Enter review instructions of 1 to 1,000 characters, or reset to the built-in policy.");
+            }
+            if (action == PolicyAction.PREVIEW) return new PolicyResult(editor, instructions, 200, null);
+            if (!Objects.equals(editor.instructions(), instructions)) {
+                db.update("""
+                        INSERT INTO environment_review_policies (issuer, org_id, env_id, version, review_instructions, author_id)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """, member.issuer(), member.org(), environment, editor.version() + 1, instructions, actor.userId());
+            }
+            return new PolicyResult(editor, instructions, 303, null);
         });
     }
 
