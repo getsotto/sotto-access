@@ -95,6 +95,22 @@ class RenewalRequestsPostgresIT {
     }
 
     @Test
+    void reportsTheGrantChangeWhenBothGrantAndPolicyAreStale() {
+        observe(43L, 1L, CURRENT);
+        db.update("""
+                INSERT INTO environment_review_policies (issuer, org_id, env_id, version, review_instructions, author_id)
+                VALUES (?, 'org', 'dev', 1, 'Confirm the change window.', 'reviewer')
+                """, issuer);
+
+        assertThatThrownBy(() -> renewals.submit(requester, "org", "dev", EXTENDED, 42L, 0L, 0L))
+                .isInstanceOf(RenewalRequests.Invalid.class)
+                .hasMessageContaining("The temporary grant changed");
+        assertThatThrownBy(() -> renewals.submit(requester, "org", "dev", EXTENDED, 43L, 1L, 0L))
+                .isInstanceOf(RequestReviewPolicy.Changed.class);
+        assertThat(renewals.inspect(requester, "org", "dev").openId()).isNull();
+    }
+
+    @Test
     void comparesObservedDeadlinesAtStoragePrecisionAndKeepsTerminalEvidence() {
         observe(42L, 0L, CURRENT.plusNanos(999));
         UUID id = renewals.submit(requester, "org", "dev", EXTENDED, 42L, 0L);

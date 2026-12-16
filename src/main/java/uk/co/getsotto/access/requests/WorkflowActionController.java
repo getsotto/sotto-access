@@ -26,7 +26,6 @@ import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.WorkflowDelegation;
 
 import static uk.co.getsotto.access.requests.WorkflowReadController.bearerToken;
-import static uk.co.getsotto.access.requests.WorkflowReadController.browserPath;
 import static uk.co.getsotto.access.requests.WorkflowReadController.requestId;
 
 @RestController
@@ -143,7 +142,7 @@ class WorkflowActionController {
 
     @ExceptionHandler(AccessRequests.WorkflowConflict.class)
     ResponseEntity<ConflictBody> conflict(AccessRequests.WorkflowConflict conflict, HttpServletRequest request) {
-        String path = conflict.browserRequest() == null ? null : browserPath(request, conflict.browserRequest());
+        String path = conflict.browserPath() == null ? null : request.getContextPath() + conflict.browserPath();
         return ResponseEntity.status(409).body(new ConflictBody("conflict", conflict.state(), path));
     }
 

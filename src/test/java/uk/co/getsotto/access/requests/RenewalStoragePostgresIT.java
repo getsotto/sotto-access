@@ -37,6 +37,30 @@ class RenewalStoragePostgresIT {
             assertThatThrownBy(() -> insert(db, renewal, original, "2099-12-01T10:00:00Z"))
                     .isInstanceOf(DataIntegrityViolationException.class);
             insert(db, renewal, original, "2099-12-02T10:00:00Z");
+            assertThat(db.queryForObject("SELECT review_policy_version FROM access_requests WHERE id = ?",
+                    Long.class, original)).isNull();
+            assertThat(db.queryForObject("SELECT review_policy_version FROM access_renewal_requests WHERE id = ?",
+                    Long.class, renewal)).isNull();
+            db.update("""
+                    INSERT INTO environment_review_policies
+                        (issuer, org_id, env_id, version, review_instructions, author_id)
+                    VALUES ('fixture', 'internal', 'dev', 1, 'Link the development ticket.', 'owner')
+                    """);
+            db.update("""
+                    INSERT INTO environment_publications (issuer, org_id, env_id, label)
+                    VALUES ('fixture', 'internal', 'prod', 'Production')
+                    """);
+            db.update("""
+                    INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id)
+                    VALUES ('fixture', 'internal', 'prod', 2, 'owner')
+                    """);
+            assertThatThrownBy(() -> db.update("""
+                    UPDATE access_renewal_requests SET review_policy_version = 2 WHERE id = ?
+                    """, renewal)).isInstanceOf(DataIntegrityViolationException.class);
+            db.update("UPDATE access_requests SET review_policy_version = 1 WHERE id = ?", original);
+            db.update("UPDATE access_renewal_requests SET review_policy_version = 1 WHERE id = ?", renewal);
+            assertThatThrownBy(() -> db.update("DELETE FROM environment_review_policies"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
             appendDecision(db, renewal, "2099-12-02T09:00:00Z");
             db.update("UPDATE access_renewal_requests SET state = 'Approved' WHERE id = ?", renewal);
             assertThatThrownBy(() -> insert(db, UUID.randomUUID(), null, "2099-12-03T10:00:00Z"))
@@ -47,6 +71,7 @@ class RenewalStoragePostgresIT {
             db.update("DELETE FROM access_requests WHERE id = ?", original);
             assertThat(db.queryForObject("""
                     SELECT predecessor_request_id IS NULL AND grant_generation = 42 AND deadline_revision = 0
+                        AND review_policy_version = 1
                     FROM access_renewal_requests WHERE id = ?
                     """, Boolean.class, renewal)).isTrue();
             assertThat(db.queryForObject("SELECT state FROM renewal_history WHERE renewal_id = ?", String.class, renewal))
@@ -57,6 +82,7 @@ class RenewalStoragePostgresIT {
             db.update("DELETE FROM organisation_connections WHERE issuer = 'fixture' AND org_id = 'internal'");
             assertThat(db.queryForObject("SELECT count(*) FROM access_renewal_requests", Long.class)).isZero();
             assertThat(db.queryForObject("SELECT count(*) FROM renewal_history", Long.class)).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM environment_review_policies", Long.class)).isZero();
         }
     }
 

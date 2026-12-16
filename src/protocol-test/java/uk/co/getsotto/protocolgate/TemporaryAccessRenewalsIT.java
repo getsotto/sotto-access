@@ -69,13 +69,33 @@ class TemporaryAccessRenewalsIT {
 
                 URI intake = URI.create(page + "/renewals");
                 var form = signInAt(requesterWeb, requester, intake);
+                URI editor = URI.create(page + "/review-policy");
+                var edit = signInAt(ownerWeb, owner, editor);
+                var preview = editPolicy(ownerWeb, editor, edit.body(), "preview", "Link the Development ticket.");
+                assertThat(preview.statusCode()).isEqualTo(200);
+                assertThat(preview.body()).contains("Link the Development ticket.");
+                assertThat(editPolicy(ownerWeb, editor, edit.body(), "save", "Link the Development ticket.").statusCode())
+                        .isEqualTo(303);
                 Instant agreed = first.plusSeconds(600);
-                var submitted = postForm(requesterWeb, intake, "grantGeneration=" + generation + "&deadlineRevision=0&requestedEnd=" + encode(agreed.toString())
+                var stale = postForm(requesterWeb, intake, "policyVersion=0&grantGeneration=" + generation
+                        + "&deadlineRevision=0&requestedEnd=" + encode(agreed.toString())
+                        + "&_csrf=" + encode(csrf(form.body())));
+                assertThat(stale.statusCode()).isEqualTo(409);
+                form = request(requesterWeb, intake, null);
+                assertThat(form.body()).contains("Link the Development ticket.");
+                var submitted = postForm(requesterWeb, intake, "policyVersion=1&grantGeneration=" + generation + "&deadlineRevision=0&requestedEnd=" + encode(agreed.toString())
                         + "&_csrf=" + encode(csrf(form.body())));
                 assertThat(submitted.statusCode()).isEqualTo(303);
                 URI detail = SETUP.resolve(location(submitted));
                 UUID id = UUID.fromString(detail.getPath().substring(detail.getPath().lastIndexOf('/') + 1));
-                var review = signInAt(ownerWeb, owner, detail);
+                edit = request(ownerWeb, editor, null);
+                assertThat(editPolicy(ownerWeb, editor, edit.body(), "save", "Include the incident reference.").statusCode())
+                        .isEqualTo(303);
+                var policyHistory = request(ownerWeb, editor, null);
+                assertThat(policyHistory.body()).contains("Link the Development ticket.", "Include the incident reference.");
+                var review = request(ownerWeb, detail, null);
+                assertThat(review.body()).contains("Link the Development ticket.")
+                        .doesNotContain("Include the incident reference.");
                 var approved = postForm(ownerWeb, URI.create(detail + "/actions"),
                         "action=approve&approvedEnd=" + encode(agreed.toString())
                                 + "&_csrf=" + encode(csrf(review.body())));
@@ -88,7 +108,8 @@ class TemporaryAccessRenewalsIT {
                 await().atMost(Duration.ofSeconds(75)).untilAsserted(() -> assertThat(state(db, id)).isEqualTo("Fulfilled"));
                 assertThat(request(requesterWeb, detail, null).body()).contains("Fulfilled");
                 var nextForm = request(requesterWeb, intake, null);
-                var next = postForm(requesterWeb, intake, "grantGeneration=" + generation + "&deadlineRevision=1&requestedEnd=" + encode(agreed.plusSeconds(600).toString())
+                assertThat(nextForm.body()).contains("Include the incident reference.");
+                var next = postForm(requesterWeb, intake, "policyVersion=2&grantGeneration=" + generation + "&deadlineRevision=1&requestedEnd=" + encode(agreed.plusSeconds(600).toString())
                         + "&_csrf=" + encode(csrf(nextForm.body())));
                 assertThat(next.statusCode()).isEqualTo(303);
                 URI nextDetail = SETUP.resolve(location(next));
@@ -96,7 +117,11 @@ class TemporaryAccessRenewalsIT {
                 var declined = postForm(ownerWeb, URI.create(nextDetail + "/actions"),
                         "action=decline&_csrf=" + encode(csrf(nextReview.body())));
                 assertThat(declined.statusCode()).isEqualTo(303);
-                assertThat(request(requesterWeb, nextDetail, null).body()).contains("Declined");
+                assertThat(request(requesterWeb, nextDetail, null).body())
+                        .contains("Declined", "Include the incident reference.");
+                assertThat(editPolicy(ownerWeb, editor, policyHistory.body(), "reset", "").statusCode()).isEqualTo(303);
+                assertThat(request(requesterWeb, intake, null).body()).doesNotContain("Include the incident reference.");
+                assertThat(request(requesterWeb, nextDetail, null).body()).contains("Include the incident reference.");
                 var afterDecline = ProtocolFixture.JSON.readTree(call(api, list, "GET", owner.cookie(), null, 200).body());
                 int matches = 0;
                 for (var holder : afterDecline.required("items")) {
@@ -109,6 +134,19 @@ class TemporaryAccessRenewalsIT {
                 assertThat(matches).isOne();
             }
         }
+    }
+
+    private static java.net.http.HttpResponse<String> editPolicy(java.net.http.HttpClient browser, URI editor,
+            String form, String action, String instructions) throws Exception {
+        return postForm(browser, editor, "action=" + action + "&instructions=" + encode(instructions)
+                + "&attempt=" + field(form, "attempt") + "&publicationVersion=" + field(form, "publicationVersion")
+                + "&version=" + field(form, "version") + "&_csrf=" + encode(csrf(form)));
+    }
+
+    private static String field(String form, String name) {
+        var input = java.util.regex.Pattern.compile("name=\"" + name + "\" value=\"([^\"]+)\"").matcher(form);
+        assertThat(input.find()).as("field %s", name).isTrue();
+        return encode(input.group(1));
     }
 
     private static String state(JdbcTemplate db, UUID id) {

@@ -51,16 +51,25 @@ class TemporaryAccessIT {
                 var db = app.getBean(JdbcTemplate.class);
                 db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, ?, ?)",
                         FIXTURE.issuer().toString(), org, environment, "Synthetic Development");
+                db.update("""
+                        INSERT INTO environment_review_policies
+                            (issuer, org_id, env_id, version, review_instructions, author_id)
+                        VALUES (?, ?, ?, 1, 'Link the Development ticket.', ?)
+                        """, FIXTURE.issuer().toString(), org, environment, owner.identity().userId());
                 var intake = signInAt(requesterWeb, requester, page);
-                assertThat(intake.body()).contains("requestedEnd");
+                assertThat(intake.body()).contains("requestedEnd", "Link the Development ticket.");
                 Instant proposed = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(120);
                 var submitted = postForm(requesterWeb, URI.create(page + "/requests"),
-                        "requestedEnd=" + encode(proposed.toString()) + "&_csrf=" + encode(csrf(intake.body())));
+                        "policyVersion=1&requestedEnd=" + encode(proposed.toString()) + "&_csrf=" + encode(csrf(intake.body())));
                 assertThat(submitted.statusCode()).isEqualTo(303);
                 URI history = SETUP.resolve(location(submitted));
                 UUID id = UUID.fromString(history.getPath().substring(history.getPath().lastIndexOf('/') + 1));
+                db.update("""
+                        INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id)
+                        VALUES (?, ?, ?, 2, ?)
+                        """, FIXTURE.issuer().toString(), org, environment, owner.identity().userId());
                 var review = signInAt(ownerWeb, owner, history);
-                assertThat(review.body()).contains(proposed.toString(), "approvedEnd");
+                assertThat(review.body()).contains(proposed.toString(), "approvedEnd", "Link the Development ticket.");
                 String reviewToken = csrf(review.body());
                 URI actions = URI.create(history + "/actions");
                 var expired = postForm(ownerWeb, actions,

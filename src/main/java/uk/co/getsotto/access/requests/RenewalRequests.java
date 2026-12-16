@@ -49,7 +49,12 @@ class RenewalRequests {
         this.issuer = issuer;
     }
 
-    record Intake(String label, Long generation, Long revision, Instant currentEnd, UUID openId, boolean canSubmit) {}
+    record Intake(String label, Long generation, Long revision, Instant currentEnd, UUID openId,
+                  boolean canSubmit, RequestReviewPolicy reviewPolicy) {
+        Intake(String label, Long generation, Long revision, Instant currentEnd, UUID openId, boolean canSubmit) {
+            this(label, generation, revision, currentEnd, openId, canSubmit, RequestReviewPolicy.DEFAULT);
+        }
+    }
     record Entry(UUID id, String label, String requester) {}
     record QueuePage(List<Entry> entries, boolean hasNext) {}
     record Event(String state, String actor, Instant at) {}
@@ -57,18 +62,18 @@ class RenewalRequests {
                   long generation, long revision, Instant currentEnd, Instant requestedEnd, Instant approvedEnd,
                   UUID predecessorId, URI environmentUrl, boolean mine, boolean canReview, boolean canWithdraw,
                   List<Event> history, String observedStatus, Long observedGeneration, Long observedRevision,
-                  Instant observedEnd, boolean approvalElapsed) {
+                  Instant observedEnd, boolean approvalElapsed, RequestReviewPolicy reviewPolicy) {
         Detail(String org, String environment, String label, String requester, String state,
                long generation, long revision, Instant currentEnd, Instant requestedEnd, Instant approvedEnd,
                UUID predecessorId, URI environmentUrl, boolean mine, boolean canReview, boolean canWithdraw,
                List<Event> history) {
             this(org, environment, label, requester, state, generation, revision, currentEnd, requestedEnd, approvedEnd,
-                    predecessorId, environmentUrl, mine, canReview, canWithdraw, history, null, null, null, null, false);
+                    predecessorId, environmentUrl, mine, canReview, canWithdraw, history, null, null, null, null, false, RequestReviewPolicy.DEFAULT);
         }
     }
     private record Publication(String label, long version, boolean published) {}
     private record Renewal(UUID id, String org, String env, String requester, String state, long generation, long revision,
-                           Instant currentEnd, Instant requestedEnd, UUID predecessor, Evidence evidence) {}
+                           Instant currentEnd, Instant requestedEnd, UUID predecessor, Evidence evidence, RequestReviewPolicy reviewPolicy) {}
     private record Evidence(String status, Long generation, Long revision, Instant end) {}
     static final class Invalid extends RuntimeException {
         Invalid(String message) { super(message); }
@@ -84,18 +89,25 @@ class RenewalRequests {
         var grant = observe(member, env, actor.userId());
         boolean renewable = renewable(grant, databaseNow().toInstant());
         return new Intake(publication.label(), grant.generation(), grant.deadlineRevision(), grant.deadlineAt(),
-                open, intakeEnabled && policy.submit() && open == null && renewable);
+                open, intakeEnabled && policy.submit() && open == null && renewable,
+                RequestReviewPolicy.latest(db, issuer, org, env));
     }
 
     UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd) {
-        return submit(actor, org, env, requestedEnd, null, null);
+        return submit(actor, org, env, requestedEnd, null, null, null);
     }
 
     UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd, long generation, long revision) {
-        return submit(actor, org, env, requestedEnd, Long.valueOf(generation), Long.valueOf(revision));
+        return submit(actor, org, env, requestedEnd, Long.valueOf(generation), Long.valueOf(revision), null);
     }
 
-    private UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd, Long generation, Long revision) {
+    UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd, long generation, long revision,
+            long policyVersion) {
+        return submit(actor, org, env, requestedEnd, Long.valueOf(generation), Long.valueOf(revision), Long.valueOf(policyVersion));
+    }
+
+    private UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd, Long generation, Long revision,
+            Long policyVersion) {
         Member member = member(actor, org);
         var policy = policy(actor, member);
         require(policy.readHistory() && policy.submit());
@@ -112,6 +124,10 @@ class RenewalRequests {
                     || !Objects.equals(revision, grant.deadlineRevision()))) {
                 throw new Invalid("The temporary grant changed. Review its current deadline before submitting.");
             }
+            var reviewPolicy = RequestReviewPolicy.latest(db, issuer, org, env);
+            if (policyVersion != null && policyVersion != reviewPolicy.formVersion()) {
+                throw new RequestReviewPolicy.Changed();
+            }
             UUID existing = open(org, env, actor.userId());
             if (existing != null) return existing;
             var now = databaseNow();
@@ -120,13 +136,13 @@ class RenewalRequests {
             UUID id = UUID.randomUUID();
             int inserted = db.update("""
                     INSERT INTO access_renewal_requests (id, issuer, org_id, env_id, requester_id, predecessor_request_id,
-                        grant_generation, deadline_revision, grant_end_at, requested_end_at, opened_at)
+                        grant_generation, deadline_revision, grant_end_at, requested_end_at, opened_at, review_policy_version)
                     VALUES (?, ?, ?, ?, ?, (SELECT id FROM access_requests
                         WHERE issuer = ? AND org_id = ? AND env_id = ? AND requester_id = ? AND tracked_grant_generation = ?
-                        ORDER BY id LIMIT 1), ?, ?, ?, ?, ?)
+                        ORDER BY id LIMIT 1), ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (issuer, org_id, env_id, requester_id) WHERE state IN ('Pending', 'Approved') DO NOTHING
                     """, id, issuer, org, env, actor.userId(), issuer, org, env, actor.userId(), grant.generation(),
-                    grant.generation(), grant.deadlineRevision(), timestamp(grant.deadlineAt()), end, now);
+                    grant.generation(), grant.deadlineRevision(), timestamp(grant.deadlineAt()), end, now, reviewPolicy.version());
             if (inserted == 0) {
                 UUID winner = open(org, env, actor.userId());
                 if (winner == null) throw new Invalid("The renewal changed. Try again.");
@@ -178,7 +194,7 @@ class RenewalRequests {
                     environment, mine, !mine && publication.published() && policy.review() && row.state().equals("Pending"),
                     mine && policy.withdrawOwn() && AccessRequests.Action.WITHDRAW.accepts(row.state()), history,
                     row.evidence().status(), row.evidence().generation(), row.evidence().revision(), row.evidence().end(),
-                    approvalElapsed);
+                    approvalElapsed, row.reviewPolicy());
         });
     }
 
@@ -299,8 +315,10 @@ class RenewalRequests {
         Renewal row = db.query("""
                 SELECT r.id, r.org_id, r.env_id, r.requester_id, r.state, r.grant_generation, r.deadline_revision,
                     r.grant_end_at, r.requested_end_at, r.predecessor_request_id,
-                    r.observed_status, r.observed_generation, r.observed_revision, r.observed_end_at
+                    r.observed_status, r.observed_generation, r.observed_revision, r.observed_end_at, p.version, p.review_instructions
                 FROM access_renewal_requests r JOIN available_organisation_connections c USING (issuer, org_id)
+                LEFT JOIN environment_review_policies p ON (p.issuer, p.org_id, p.env_id, p.version)
+                    = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
                 WHERE r.issuer = ? AND r.id = ? AND NOT c.purge_confirmed
                 """ + (lock ? "FOR UPDATE OF r" : ""), rs -> {
                     if (!rs.next()) return null;
@@ -308,7 +326,7 @@ class RenewalRequests {
                             rs.getString(5), rs.getLong(6), rs.getLong(7), rs.getTimestamp(8).toInstant(),
                             rs.getTimestamp(9).toInstant(), rs.getObject(10, UUID.class),
                             new Evidence(rs.getString(11), rs.getObject(12, Long.class), rs.getObject(13, Long.class),
-                                    instant(rs.getTimestamp(14))));
+                                    instant(rs.getTimestamp(14))), RequestReviewPolicy.read(rs, 15));
                 }, issuer, id);
         if (row == null) throw new AccessRequests.Missing();
         return row;

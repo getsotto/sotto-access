@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en-GB" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Edit review policy · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Edit review policy</h1>
+    <p th:text="${environmentLabel}"></p>
+    <p>Changes apply to new requests. Existing requests keep the policy in effect when they were submitted.</p>
+    <section>
+        <h2>Current policy</h2>
+        <p th:if="${currentInstructions == null}">Built-in policy</p>
+        <pre th:if="${currentInstructions != null}" th:text="${currentInstructions}"></pre>
+    </section>
+    <p id="policy-problem" th:if="${problem}" role="alert" th:text="${problem}"></p>
+    <form method="post" th:action="@{${editorPath}}" class="publication">
+        <input type="hidden" name="attempt" th:value="${attempt}">
+        <input type="hidden" name="publicationVersion" th:value="${publicationVersion}">
+        <input type="hidden" name="version" th:value="${version}">
+        <label for="instructions">Review instructions</label>
+        <textarea id="instructions" name="instructions" rows="6" th:text="${instructions}"
+                  th:aria-invalid="${invalidInstructions ? 'true' : null}"
+                  th:aria-describedby="${invalidInstructions ? 'policy-problem policy-help' : 'policy-help'}"></textarea>
+        <small id="policy-help">Enter up to 1,000 characters. Reviewers see these instructions when deciding new requests.</small>
+        <button type="submit" name="action" value="preview">Preview</button>
+        <button type="submit" name="action" value="save">Save policy</button>
+        <button type="submit" name="action" value="reset" th:if="${currentInstructions != null}">Reset to built-in policy</button>
+    </form>
+    <section th:if="${preview}">
+        <h2>Reviewer preview</h2>
+        <pre th:text="${instructions}"></pre>
+    </section>
+    <section>
+        <h2>Policy history</h2>
+        <p th:if="${history.isEmpty()}">No policy changes have been saved.</p>
+        <ol th:unless="${history.isEmpty()}">
+            <li th:each="entry : ${history}">
+                <p th:text="|Version ${entry.version} · ${entry.effectiveAt} · ${entry.author}|"></p>
+                <p th:if="${entry.instructions == null}">Reset to built-in policy</p>
+                <pre th:if="${entry.instructions != null}" th:text="${entry.instructions}"></pre>
+            </li>
+        </ol>
+    </section>
+    <a th:href="@{${cataloguePath}}">Return to catalogue</a>
+</main>
+</body>
+</html>

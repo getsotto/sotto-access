@@ -13,6 +13,11 @@
     <a th:unless="${renewal.mine}"
        th:href="${page > 1} ? @{/orgs/{org}/reviews/renewals(org=${renewal.org},page=${page})} : @{/orgs/{org}/reviews/renewals(org=${renewal.org})}">Renewal review queue</a>
     <h1 th:text="|Access renewal for ${renewal.label}|"></h1>
+    <section th:with="policy=${renewal.reviewPolicy}">
+        <h2>Review policy</h2>
+        <p th:text="${policy.versionLabel()}"></p>
+        <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
+    </section>
     <p th:if="${renewalNotice}" role="status" th:text="${renewalNotice}"></p>
     <dl>
         <dt>Status</dt><dd th:text="${renewal.state}"></dd>

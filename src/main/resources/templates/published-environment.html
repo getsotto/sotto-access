@@ -29,10 +29,16 @@
         <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
     </section>
+    <section th:with="policy=${page.reviewPolicy}">
+        <h2>Review policy</h2>
+        <p th:text="${policy.versionLabel()}"></p>
+        <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
+    </section>
     <p th:if="${submissionError}" role="alert" th:text="${submissionError}"></p>
     <p id="request-end-error" th:if="${requestEndError}" role="alert" th:text="${requestEndError}"></p>
     <form th:if="${page.canSubmit()}" th:with="hasReasonError=${page.problem != null and submissionError == null}" method="post" class="publication"
           th:action="@{${navigation.path('/orgs/{org}/environments/{environment}/requests', org, environment)}}">
+        <input type="hidden" name="policyVersion" th:value="${page.reviewPolicy.formVersion()}">
         <label for="reason">Reason for requesting access (optional)</label>
         <small id="reason-help">Use up to 500 characters. Keep credentials and other secrets out of your reason.</small>
         <p id="reason-error" th:if="${hasReasonError}" role="alert" th:text="${page.problem}"></p>

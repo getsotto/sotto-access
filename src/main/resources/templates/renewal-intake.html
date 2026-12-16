@@ -21,9 +21,16 @@
         <a th:href="@{/renewals/{id}(id=${intake.openId})}">View your open renewal</a>
     </p>
     <p th:if="${!intake.canSubmit and intake.openId == null}">A renewal is currently unavailable for this grant.</p>
+    <section th:with="policy=${intake.reviewPolicy}">
+        <h2>Review policy</h2>
+        <p th:text="${policy.versionLabel()}"></p>
+        <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
+    </section>
+    <p th:if="${policyError}" role="alert" th:text="${policyError}"></p>
     <p id="renewal-end-error" th:if="${endError}" role="alert" th:text="${endError}"></p>
     <form th:if="${intake.canSubmit}" method="post" class="publication"
           th:action="@{/orgs/{org}/environments/{env}/renewals(org=${org},env=${environment})}">
+        <input type="hidden" name="policyVersion" th:value="${intake.reviewPolicy.formVersion()}">
         <input type="hidden" name="grantGeneration" th:value="${intake.generation}">
         <input type="hidden" name="deadlineRevision" th:value="${intake.revision}">
         <label for="renewal-end">Requested new deadline</label>
