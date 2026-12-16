@@ -1092,6 +1092,106 @@ class RequestReviewNavigationTest {
         return databaseOutage ? "Sotto Access is temporarily unavailable." : "Sotto is temporarily unavailable.";
     }
 
+    @Test
+    void temporaryRequestNormalisesAnExplicitOffsetAndRejectsAnUnzonedTime() throws Exception {
+        var requester = signIn("requester");
+        var environmentPath = "/orgs/" + ORG + "/environments/env";
+        var available = new AccessRequests.Page("Payments", null, false, true, ENVIRONMENT, MEMBERS, null, true, true);
+        when(requests.inspect(requester, ORG, "env")).thenReturn(available);
+        var end = Instant.parse("2027-01-15T17:00:00Z");
+        when(requests.submit(requester, ORG, "env", "Handover", end)).thenReturn(
+                new AccessRequests.Page("Payments", new AccessRequests.Open(id, "Pending"), false, true,
+                        ENVIRONMENT, MEMBERS, null, true, true));
+
+        assertThat(page(environmentPath)).contains("name=\"requestedEnd\"", "with a UTC offset");
+        var invalid = mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", "2027-01-15T18:00"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(invalid).contains("request-end-error requested-end-help", "aria-invalid=\"true\"",
+                "Handover", "2027-01-15T18:00");
+        verify(requests, never()).submit(requester, ORG, "env", "Handover");
+
+        mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", "2027-01-15T18:00:00+01:00"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", history));
+        verify(requests, times(1)).submit(requester, ORG, "env", "Handover", end);
+    }
+
+    @Test
+    void retryKeepsTheRequestedEndWhenTemporaryAccessBecomesUnavailable() throws Exception {
+        var requester = signIn("requester");
+        var environmentPath = "/orgs/" + ORG + "/environments/env";
+        var end = Instant.parse("2027-01-15T17:00:00Z");
+        var problem = "Temporary requests are currently unavailable for this environment.";
+        when(requests.submit(requester, ORG, "env", "Handover", end)).thenReturn(
+                new AccessRequests.Page("Payments", null, false, true, ENVIRONMENT, MEMBERS, problem, true, false));
+
+        var rejected = mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", end.toString()))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(rejected).contains(problem, "Handover",
+                "Clear the end time only if you want to request permanent access.");
+        var input = Pattern.compile("name=\"requestedEnd\"[^>]*value=\"([^\"]+)\"").matcher(rejected);
+        assertThat(input.find()).isTrue();
+        assertThat(input.group(1)).isEqualTo(end.toString());
+
+        mvc.perform(post(formAction(rejected)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", input.group(1)))
+                .andExpect(status().isBadRequest());
+        verify(requests, times(2)).submit(requester, ORG, "env", "Handover", end);
+        verify(requests, never()).submit(requester, ORG, "env", "Handover");
+    }
+
+    @Test
+    void temporaryApprovalPreservesTheEndOnValidationFailureAndUsesTheStaleDecisionNotice() throws Exception {
+        var reviewer = signIn("reviewer");
+        var requested = Instant.parse("2027-01-15T17:00:00Z");
+        var earlier = Instant.parse("2027-01-15T16:00:00Z");
+        when(requests.detail(reviewer, id)).thenReturn(temporaryDetail("Pending", requested, null, null, null));
+        when(requests.act(reviewer, id, AccessRequests.Action.APPROVE, null, earlier))
+                .thenThrow(new AccessRequests.InvalidTemporaryEnd("Choose a future end time."))
+                .thenReturn(false);
+
+        assertThat(page(history)).contains("name=\"approvedEnd\"", "value=\"" + requested + "\"");
+        var invalid = mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "approve").param("approvedEnd", earlier.toString()).param("page", "2"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(invalid).contains("Choose a future end time.", "approval-end-error approved-end-help",
+                "value=\"" + earlier + "\"", "aria-invalid=\"true\"", QUEUE + "?page=2");
+
+        mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "approve").param("approvedEnd", earlier.toString()))
+                .andExpect(status().isSeeOther()).andExpect(flash().attribute("requestActionNotice", STALE_REVIEW_NOTICE));
+    }
+
+    @Test
+    void temporaryHistoryShowsBothDurationsAndDoesNotEquateOverdueWithRemoval() throws Exception {
+        var reviewer = signIn("reviewer");
+        var requested = Instant.parse("2027-01-15T17:00:00Z");
+        var approved = Instant.parse("2027-01-15T16:00:00Z");
+        var recorded = Instant.parse("2027-01-15T16:30:00.123456Z");
+        when(requests.detail(reviewer, id)).thenReturn(temporaryDetail("Fulfilled", requested, approved, "overdue", recorded));
+
+        assertThat(page(history)).contains("Requested end", "Approved end", "Recorded grant deadline",
+                "3h from submission", "1h from approval", "overdue for removal. Access may still be active.",
+                exactTime(requested), exactTime(approved), exactTime(recorded));
+    }
+
+    private static String exactTime(Instant instant) {
+        return "<time data-exact-time datetime=\"" + instant + "\">" + instant + "</time>";
+    }
+
+    private static AccessRequests.Detail temporaryDetail(String state, Instant requested, Instant approved,
+            String status, Instant recorded) {
+        var events = approved == null
+                ? List.of(new AccessRequests.Event("Pending", "requester", Instant.parse("2027-01-15T14:00:00Z"), null, null))
+                : List.of(new AccessRequests.Event("Pending", "requester", Instant.parse("2027-01-15T14:00:00Z"), null, null),
+                        new AccessRequests.Event("Approved", "reviewer", Instant.parse("2027-01-15T15:00:00Z"), null, null));
+        return new AccessRequests.Detail(new AccessRequests.Request("Payments", "requester", null, state),
+                events, false, false, ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env",
+                new AccessRequests.Temporary(requested, approved, status, recorded), true);
+    }
+
     private static SottoIdentity signIn(String user) {
         var identity = new SottoIdentity("https://sotto.test/integrations/access/oidc", user);
         SecurityContextHolder.getContext().setAuthentication(

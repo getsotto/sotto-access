@@ -238,3 +238,22 @@ CI exports and reloads the same image after the Cloud checks. A manual run on
 `main` makes the archive available for the staging handoff. Record the registry
 digests from the actual deployment when completing hosted qualification.
 [Download the tested candidate](cloud-pilot-qualification.md#identify-the-candidate-pair)
+
+## Temporary access
+
+With the Sotto checkout at the revision in [the temporary access pin](../contracts/sotto/temporary-access-revision), run:
+
+```sh
+scripts/run-protocol-gate --temporary-access /tmp/sotto-temporary-access /tmp/sotto-fixture-caddy
+```
+
+This gate starts a private Cloud issuer and Access instance with disposable
+databases. It signs in a synthetic requester and owner, changes the proposed
+end at approval, and checks that a permanent grant and a mismatched deadline
+cannot fulfil the request. It then verifies the scheduled and overdue states,
+assisted rotation, and the original removal receipt after a replacement grant.
+
+Access reconciles temporary requests within its configured history retention.
+The Sotto grant and deadline continue to be managed in Sotto after Access
+expires the request history. Older issuer versions omit the authoritative
+deadline field, so Access leaves temporary request controls unavailable.

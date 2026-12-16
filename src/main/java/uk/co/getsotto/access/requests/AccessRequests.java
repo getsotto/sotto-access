@@ -7,6 +7,9 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.Member;
+import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
 
@@ -33,6 +37,10 @@ class AccessRequests {
     private static final String OWN_REQUEST = "r.requester_id = ?";
     private static final String OTHER_REQUEST = "r.requester_id <> ?";
     private static final String OPEN_REQUEST = "r.state IN ('Pending', 'Approved')";
+    private static final String UNEXPIRED_APPROVAL = """
+            NOT EXISTS (SELECT FROM request_history elapsed WHERE elapsed.request_id = r.id
+                        AND elapsed.state = 'Approved' AND elapsed.approved_end_at <= statement_timestamp())
+            """;
     private final OrganisationConnections connections;
     private final JdbcTemplate db;
     private final TransactionTemplate transaction;
@@ -46,13 +54,31 @@ class AccessRequests {
     private record Target(String issuer, String org, String env, String requester) {}
     record Open(UUID id, String state) {}
     record Page(String label, Open open, boolean grantPresent, boolean reviewerAvailable,
-                URI environmentUrl, URI membersUrl, String problem, boolean submissionAllowed) {
+                URI environmentUrl, URI membersUrl, String problem, boolean submissionAllowed,
+                boolean temporaryAvailable) {
+        Page(String label, Open open, boolean grantPresent, boolean reviewerAvailable, URI environmentUrl,
+             URI membersUrl, String problem, boolean submissionAllowed) {
+            this(label, open, grantPresent, reviewerAvailable, environmentUrl, membersUrl, problem, submissionAllowed, false);
+        }
         public boolean canSubmit() { return submissionAllowed && open == null && !grantPresent && reviewerAvailable; }
     }
     record Request(String label, String requester, String reason, String state) {}
     record Event(String state, String actor, Instant at, String closureReason, String declineNote) {}
+    record Temporary(Instant requestedEnd, Instant approvedEnd, String status, Instant recordedEnd) {}
     record Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl,
-                  URI membersUrl, Eligibility eligibility, String org, String environmentId) {
+                  URI membersUrl, Eligibility eligibility, String org, String environmentId,
+                  Temporary temporary, boolean temporaryAvailable, boolean approvalElapsed) {
+        Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl,
+               URI membersUrl, Eligibility eligibility, String org, String environmentId,
+               Temporary temporary, boolean temporaryAvailable) {
+            this(request, history, mine, needsReviewer, environmentUrl, membersUrl, eligibility, org, environmentId,
+                    temporary, temporaryAvailable, false);
+        }
+        Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl,
+               URI membersUrl, Eligibility eligibility, String org, String environmentId) {
+            this(request, history, mine, needsReviewer, environmentUrl, membersUrl, eligibility, org, environmentId,
+                    null, false);
+        }
         public boolean canReview() { return !mine && eligibility.review() && request.state().equals("Pending"); }
         public boolean canWithdraw() { return mine && eligibility.withdrawOwn() && Action.WITHDRAW.accepts(request.state()); }
         public boolean canReviewNext() {
@@ -71,7 +97,7 @@ class AccessRequests {
     private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
     private record Retry(UUID key, String operation, byte[] payloadHash) {}
     private record Receipt(Open response, byte[] payloadHash) {}
-    private record Reference(String org, String env, String requester, String state) {}
+    private record Reference(String org, String env, String requester, String state, Instant requestedEnd) {}
 
     enum Action {
         APPROVE("Approved"), DECLINE("Declined"), WITHDRAW("Withdrawn");
@@ -86,14 +112,50 @@ class AccessRequests {
     static final class WorkflowInvalid extends RuntimeException {}
     static final class WorkflowConflict extends RuntimeException {
         private final String state;
-        WorkflowConflict(String state) { this.state = state; }
+        private final UUID browserRequest;
+        WorkflowConflict(String state) { this(state, null); }
+        WorkflowConflict(String state, UUID browserRequest) {
+            this.state = state;
+            this.browserRequest = browserRequest;
+        }
         String state() { return state; }
+        UUID browserRequest() { return browserRequest; }
     }
 
     static final class Missing extends RuntimeException {}
     static final class EligibilityDenied extends RuntimeException {}
     static final class InvalidDeclineNote extends RuntimeException {
         InvalidDeclineNote() { super("Use up to 500 characters of plain text for the decline note."); }
+    }
+
+    static final class InvalidTemporaryEnd extends RuntimeException {
+        InvalidTemporaryEnd(String message) { super(message); }
+    }
+
+    private static OffsetDateTime timestamp(Instant end) {
+        return end == null ? null : end.truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
+    }
+
+    private static boolean validEnd(OffsetDateTime end, OffsetDateTime now) {
+        return end.isAfter(now) && end.getYear() <= 9999;
+    }
+
+    private OffsetDateTime databaseNow() {
+        return db.queryForObject("SELECT clock_timestamp()", (rs, row) -> rs.getObject(1, OffsetDateTime.class));
+    }
+
+    private static Instant instant(Timestamp value) {
+        return value == null ? null : value.toInstant();
+    }
+
+    private boolean temporarySupported(String org, UUID attempt, String env, String requester) {
+        try {
+            return connections.temporarySupported(org, attempt, env, requester);
+        } catch (MetadataUnavailable unavailable) {
+            // The additional read controls temporary actions. Existing history and permanent
+            // requests can still use their independently verified membership and readiness.
+            return false;
+        }
     }
 
     private Eligibility eligibility(SottoIdentity actor, String org, UUID attempt) {
@@ -105,11 +167,15 @@ class AccessRequests {
     }
 
     Page inspect(SottoIdentity actor, String org, String env) {
-        return intake(actor, org, env, false, null, null);
+        return intake(actor, org, env, false, null, null, null);
     }
 
     Page submit(SottoIdentity actor, String org, String env, String reason) {
-        return intake(actor, org, env, true, withLfLineBreaks(reason), null);
+        return submit(actor, org, env, reason, null);
+    }
+
+    Page submit(SottoIdentity actor, String org, String env, String reason, Instant requestedEnd) {
+        return intake(actor, org, env, true, withLfLineBreaks(reason), null, requestedEnd);
     }
 
     Open workflowSubmit(SottoIdentity actor, String org, String env, UUID key, String suppliedReason) {
@@ -120,7 +186,7 @@ class AccessRequests {
         Open prior = replaySubmission(actor, org, retry);
         if (prior != null) return prior;
         try {
-            return intake(actor, org, env, true, reason, retry).open();
+            return intake(actor, org, env, true, reason, retry, null).open();
         } catch (Missing missing) {
             // A matching submission can commit before unpublication wins the publication lock.
             Open committed = replaySubmission(actor, org, retry);
@@ -139,7 +205,7 @@ class AccessRequests {
         });
     }
 
-    private Page intake(SottoIdentity actor, String org, String env, boolean submit, String reason, Retry retry) {
+    private Page intake(SottoIdentity actor, String org, String env, boolean submit, String reason, Retry retry, Instant requestedEnd) {
         if (!ConnectionApi.identifier(env)) throw new Missing();
         var check = connections.readiness(org, actor, env);
         var facts = check.facts().orElseThrow(Missing::new);
@@ -148,6 +214,11 @@ class AccessRequests {
         var policy = eligibility(actor, org, check.activeAttempt());
         requireEligibility(policy.readHistory() && (!submit || policy.submit()));
         URI organisation = URI.create(actor.issuer()).resolve("/app/orgs/" + org + "/");
+
+        boolean temporaryAvailable = retry == null && policy.submit() && !facts.grantPresent()
+                && facts.reviewerAvailable() && (!submit || requestedEnd != null)
+                && temporarySupported(org, check.activeAttempt(), env, actor.userId());
+        var proposed = timestamp(requestedEnd);
 
         // Finish the network checks before locking either the publication or the connection.
         return transaction.execute(tx -> {
@@ -161,10 +232,14 @@ class AccessRequests {
             Open open = prior == null ? open(target, retry != null) : prior;
             String problem = null;
             if (submit && open == null && !facts.grantPresent() && facts.reviewerAvailable()) {
-                if (validShortText(reason)) {
+                if (proposed != null && !temporaryAvailable) {
+                    problem = "Temporary requests are currently unavailable for this environment.";
+                } else if (proposed != null && !validEnd(proposed, databaseNow())) {
+                    problem = "Choose a future end time for temporary access.";
+                } else if (validShortText(reason)) {
                     // A concurrent winner may already have closed by the time we can see it.
                     do {
-                        open = insert(target, label, reason, retry != null);
+                        open = insert(target, label, reason, retry != null, proposed);
                     } while (open == null);
                 } else {
                     problem = "Use up to 500 characters of plain text for the reason.";
@@ -179,7 +254,7 @@ class AccessRequests {
                 remember(actor, org, retry, open);
             }
             return new Page(label, open, facts.grantPresent(), facts.reviewerAvailable(),
-                    organisation.resolve("environments/" + env), organisation.resolve("members"), problem, policy.submit());
+                    organisation.resolve("environments/" + env), organisation.resolve("members"), problem, policy.submit(), temporaryAvailable);
         });
     }
 
@@ -201,13 +276,13 @@ class AccessRequests {
                 target.issuer(), target.org(), target.env(), target.requester());
     }
 
-    private Open insert(Target target, String label, String reason, boolean workflow) {
+    private Open insert(Target target, String label, String reason, boolean workflow, OffsetDateTime requestedEnd) {
         UUID id = UUID.randomUUID();
         int added = db.update("""
-                INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, reason, state)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending') ON CONFLICT (issuer, org_id, env_id, requester_id)
+                INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, reason, state, requested_end_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?) ON CONFLICT (issuer, org_id, env_id, requester_id)
                 WHERE state IN ('Pending', 'Approved') DO NOTHING
-                """, id, target.issuer(), target.org(), target.env(), target.requester(), label, trimNote(reason));
+                """, id, target.issuer(), target.org(), target.env(), target.requester(), label, trimNote(reason), requestedEnd);
         if (added == 0) {
             // A new statement sees the concurrent winner after its transaction commits.
             return open(target, workflow);
@@ -221,10 +296,10 @@ class AccessRequests {
 
     private Reference reference(SottoIdentity actor, UUID id) {
         var ref = db.query("""
-                SELECT org_id, env_id, requester_id, state FROM access_requests JOIN available_organisation_connections USING (issuer, org_id)
+                SELECT org_id, env_id, requester_id, state, requested_end_at FROM access_requests JOIN available_organisation_connections USING (issuer, org_id)
                 WHERE issuer = ? AND id = ?
                 """,
-                rs -> rs.next() ? new Reference(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) : null,
+                rs -> rs.next() ? new Reference(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), instant(rs.getTimestamp(5))) : null,
                 actor.issuer(), id);
         if (ref == null) throw new Missing();
         return ref;
@@ -239,7 +314,11 @@ class AccessRequests {
     }
 
     boolean act(SottoIdentity actor, UUID id, Action action, String declineNote) {
-        return transition(actor, id, action, declineNote, null, null) != null;
+        return act(actor, id, action, declineNote, null);
+    }
+
+    boolean act(SottoIdentity actor, UUID id, Action action, String declineNote, Instant approvedEnd) {
+        return transition(actor, id, action, declineNote, null, null, approvedEnd) != null;
     }
 
     Open workflowAct(SottoIdentity actor, UUID id, UUID key, Action action, String expectedState, String note) {
@@ -247,10 +326,10 @@ class AccessRequests {
         if (action != Action.DECLINE && note != null) throw new WorkflowInvalid();
         String normalised = action == Action.DECLINE ? validateDeclineNote(note) : null;
         return transition(actor, id, action, normalised, expectedState,
-                retry(key, action.name().toLowerCase(Locale.ROOT), id.toString(), expectedState, normalised));
+                retry(key, action.name().toLowerCase(Locale.ROOT), id.toString(), expectedState, normalised), null);
     }
 
-    private Open transition(SottoIdentity actor, UUID id, Action action, String note, String expectedState, Retry retry) {
+    private Open transition(SottoIdentity actor, UUID id, Action action, String note, String expectedState, Retry retry, Instant approvedEnd) {
         var ref = reference(actor, id);
         Member member = memberForRequest(actor, ref.org());
         boolean mine = ref.requester().equals(actor.userId());
@@ -258,6 +337,10 @@ class AccessRequests {
         if (mine != (action == Action.WITHDRAW)) throw new AccessDeniedException("Action unavailable to this person");
         var policy = eligibility(actor, ref.org(), member.activeAttempt());
         requireEligibility(action == Action.WITHDRAW ? policy.withdrawOwn() : policy.review());
+        var approved = timestamp(approvedEnd);
+        boolean temporaryApproval = action == Action.APPROVE && ref.requestedEnd() != null;
+        boolean temporaryAvailable = temporaryApproval && approved != null && action.accepts(ref.state())
+                && temporarySupported(ref.org(), member.activeAttempt(), ref.env(), ref.requester());
 
         return transaction.execute(tx -> {
             if (retry != null) connections.lockActive(member);
@@ -275,12 +358,23 @@ class AccessRequests {
                 if (retry != null) throw new WorkflowConflict(state);
                 return null;
             }
+            OffsetDateTime decisionAt = null;
+            if (temporaryApproval) {
+                if (retry != null) throw new WorkflowConflict(state, id);
+                if (approved == null) throw new InvalidTemporaryEnd("Choose an end time before approving temporary access.");
+                if (!temporaryAvailable) throw new InvalidTemporaryEnd("Temporary approval is currently unavailable for this environment.");
+                decisionAt = databaseNow();
+                if (!validEnd(approved, decisionAt)) throw new InvalidTemporaryEnd("Choose a future end time before approving.");
+            } else if (approved != null) {
+                throw new InvalidTemporaryEnd("An approved end time requires a temporary access request.");
+            }
             String declineNote = action == Action.DECLINE ? validateDeclineNote(note) : null;
             db.update("UPDATE access_requests SET state = ? WHERE id = ?", action.outcome, id);
             db.update("""
-                    INSERT INTO request_history (request_id, state, actor_id, recorded_at, decline_note, client_source)
-                    VALUES (?, ?, ?, clock_timestamp(), ?, ?)
-                    """, id, action.outcome, actor.userId(), declineNote, retry == null ? null : "workflow_api");
+                    INSERT INTO request_history (request_id, state, actor_id, recorded_at, decline_note, client_source, approved_end_at)
+                    VALUES (?, ?, ?, COALESCE(?::timestamptz, clock_timestamp()), ?, ?, ?)
+                    """, id, action.outcome, actor.userId(), decisionAt, declineNote,
+                    retry == null ? null : "workflow_api", approved);
             var result = new Open(id, action.outcome);
             if (retry != null) remember(actor, ref.org(), retry, result);
             return result;
@@ -370,8 +464,8 @@ class AccessRequests {
                 """ + SCOPED_REQUESTS + """
                 JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
                 WHERE
-                """ + ORGANISATION_SCOPE + " AND r.state = ? AND " + OTHER_REQUEST + "\n" + """
-                """ + seek(after, ">") + """
+                """ + ORGANISATION_SCOPE + " AND r.state = ? AND " + OTHER_REQUEST
+                + " AND " + UNEXPIRED_APPROVAL + seek(after, ">") + """
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
                 """;
         var rows = readPage(member, workflow, () -> db.query(sql, (rs, i) -> {
@@ -468,7 +562,7 @@ class AccessRequests {
         return db.queryForObject("""
                 SELECT count(*) FILTER (WHERE r.state = 'Pending'), count(*) FILTER (WHERE r.state = 'Approved')
                 """ + SCOPED_REQUESTS + "WHERE " + ORGANISATION_SCOPE + " AND " + relationship
-                + " AND " + OPEN_REQUEST + "\n" + """
+                + " AND " + OPEN_REQUEST + " AND " + UNEXPIRED_APPROVAL + """
                 AND EXISTS (SELECT 1 FROM request_history WHERE request_id = r.id)
                 """, (rs, i) -> new Outstanding(rs.getLong(1), rs.getLong(2)),
                 member.issuer(), member.org(), member.activeAttempt(), user);
@@ -499,6 +593,8 @@ class AccessRequests {
         var policy = eligibility(actor, ref.org(), viewer.activeAttempt());
         requireEligibility(policy.readHistory());
         URI organisation = URI.create(actor.issuer()).resolve("/app/orgs/" + ref.org() + "/");
+        boolean temporaryAvailable = ref.requestedEnd() != null && !mine && policy.review() && ref.state().equals("Pending")
+                && temporarySupported(ref.org(), viewer.activeAttempt(), ref.env(), ref.requester());
         return transaction.execute(tx -> {
             Request request = db.query("""
                     SELECT r.label, r.requester_id, r.reason, r.state FROM access_requests r
@@ -513,8 +609,24 @@ class AccessRequests {
                     FROM request_history WHERE request_id = ? ORDER BY id
                     """, (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant(),
                     rs.getString(4), rs.getString(5)), id);
+            Temporary temporary = ref.requestedEnd() == null ? null : db.query("""
+                    SELECT h.approved_end_at, r.observed_deadline_status, r.recorded_end_at
+                    FROM access_requests r LEFT JOIN request_history h
+                      ON h.request_id = r.id AND h.state = 'Approved'
+                    WHERE r.id = ?
+                    """, rs -> {
+                if (!rs.next()) return null;
+                Instant approved = instant(rs.getTimestamp(1));
+                String status = rs.getString(2);
+                if (status == null && approved != null) status = "awaiting_grant";
+                if (status == null && request.state().equals("Access already granted")) status = "granted_without_approval";
+                return new Temporary(ref.requestedEnd(), approved, status, instant(rs.getTimestamp(3)));
+            }, id);
+            boolean approvalElapsed = request.state().equals("Approved") && temporary != null && temporary.approvedEnd() != null
+                    && !temporary.approvedEnd().isAfter(databaseNow().toInstant());
             return new Detail(request, history, mine, viewer.needsReviewer() && request.state().equals("Pending"),
-                    organisation.resolve("environments/" + ref.env()), organisation.resolve("members"), policy, ref.org(), ref.env());
+                    organisation.resolve("environments/" + ref.env()), organisation.resolve("members"), policy, ref.org(),
+                    ref.env(), temporary, temporaryAvailable, approvalElapsed);
         });
     }
 }

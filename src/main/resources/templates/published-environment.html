@@ -26,7 +26,9 @@
         <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
     </section>
-    <form th:if="${page.canSubmit()}" th:with="hasReasonError=${page.problem != null}" method="post" class="publication"
+    <p th:if="${submissionError}" role="alert" th:text="${submissionError}"></p>
+    <p id="request-end-error" th:if="${requestEndError}" role="alert" th:text="${requestEndError}"></p>
+    <form th:if="${page.canSubmit()}" th:with="hasReasonError=${page.problem != null and submissionError == null}" method="post" class="publication"
           th:action="@{${navigation.path('/orgs/{org}/environments/{environment}/requests', org, environment)}}">
         <label for="reason">Reason for requesting access (optional)</label>
         <small id="reason-help">Use up to 500 characters. Keep credentials and other secrets out of your reason.</small>
@@ -35,6 +37,18 @@
                   th:aria-describedby="${hasReasonError ? 'reason-error reason-help' : 'reason-help'}"
                   th:aria-invalid="${hasReasonError ? 'true' : null}" th:text="${reason}"></textarea>
         <small id="reason-count" role="status" data-limit="500" hidden></small>
+        <th:block th:if="${page.temporaryAvailable() or (requestedEnd != null and !requestedEnd.isBlank())}">
+            <label for="requested-end">Access end time (optional)</label>
+            <small id="requested-end-help">
+                <span th:if="${page.temporaryAvailable()}">Leave blank for permanent access. Enter an ISO 8601 date and time
+                    with a UTC offset, such as 2027-01-15T17:00:00Z (UTC) or 2027-01-15T18:00:00+01:00.</span>
+                <span th:unless="${page.temporaryAvailable()}">Temporary requests are currently unavailable.
+                    Clear the end time only if you want to request permanent access.</span>
+            </small>
+            <input id="requested-end" name="requestedEnd" type="text" th:value="${requestedEnd}"
+                   th:aria-describedby="${requestEndError != null ? 'request-end-error requested-end-help' : 'requested-end-help'}"
+                   th:aria-invalid="${requestEndError != null ? 'true' : null}">
+        </th:block>
         <button type="submit">Request access for myself</button>
     </form>
     <p>Share the address of the <a th:href="@{/orgs/{org}/environments/{environment}(org=${org},environment=${environment})}">published environment</a>

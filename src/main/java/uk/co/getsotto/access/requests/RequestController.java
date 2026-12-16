@@ -1,6 +1,11 @@
 package uk.co.getsotto.access.requests;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -41,6 +46,7 @@ class RequestController {
     private static final String HISTORY = "/requests/{id}";
     private static final String ACTIONS = HISTORY + "/actions";
     private static final String PAGE_UNAVAILABLE = "This page is unavailable.";
+    private static final String INVALID_END_FORMAT = "Enter an ISO 8601 date and time with a UTC offset.";
     private final AccessRequests requests;
 
     private final EnvironmentUnpublication unpublication;
@@ -111,6 +117,7 @@ class RequestController {
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
     String submit(@PathVariable String org, @PathVariable String environment, @RequestParam(required = false) String reason,
+            @RequestParam(required = false) String requestedEnd,
             @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
             @RequestParam(name = "q", defaultValue = "") String search,
             @AuthenticationPrincipal SottoIdentity actor, Model model,
@@ -119,7 +126,18 @@ class RequestController {
         var navigation = CatalogueNavigation.from(cataloguePage, search);
         AccessRequests.Page page;
         try {
-            page = requests.submit(actor, org, environment, reason);
+            try {
+                var end = parseEnd(requestedEnd);
+                page = end == null ? requests.submit(actor, org, environment, reason)
+                        : requests.submit(actor, org, environment, reason, end);
+            } catch (DateTimeParseException invalid) {
+                page = requests.inspect(actor, org, environment);
+                model.addAttribute("requestEndError", INVALID_END_FORMAT);
+                model.addAttribute("reason", reason);
+                model.addAttribute("requestedEnd", requestedEnd);
+                response.setStatus(400);
+                return environmentPage(org, environment, page, navigation, model);
+            }
         } catch (AccessRequests.Missing failure) {
             return missingEnvironment(org, navigation, request, response, model);
         } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
@@ -132,7 +150,11 @@ class RequestController {
             response.setHeader("Location", navigation.path(HISTORY, page.open().id()));
             return null;
         }
-        if (page.problem() != null) model.addAttribute("reason", reason);
+        if (page.problem() != null) {
+            model.addAttribute("reason", reason);
+            model.addAttribute("requestedEnd", requestedEnd);
+            if (requestedEnd != null && !requestedEnd.isBlank()) model.addAttribute("submissionError", page.problem());
+        }
         response.setStatus(page.problem() == null ? 409 : 400);
         return environmentPage(org, environment, page, navigation, model);
     }
@@ -215,7 +237,7 @@ class RequestController {
     @PostMapping(path = ACTIONS, consumes = "application/x-www-form-urlencoded")
     String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
             @RequestParam(name = "q", defaultValue = "") String search, @RequestParam(required = false) String declineNote,
-            @AuthenticationPrincipal SottoIdentity actor,
+            @RequestParam(required = false) String approvedEnd, @AuthenticationPrincipal SottoIdentity actor,
             HttpServletRequest request, HttpServletResponse response, Model model, RedirectAttributes redirect) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var decision = switch (action) {
@@ -227,12 +249,21 @@ class RequestController {
         var navigation = CatalogueNavigation.from(page, decision == AccessRequests.Action.WITHDRAW ? search : "");
         var history = navigation.path(HISTORY, id);
         try {
-            if (!requests.act(actor, id, decision, declineNote)) {
+            var end = decision == AccessRequests.Action.APPROVE ? parseEnd(approvedEnd) : null;
+            boolean changed = end == null ? requests.act(actor, id, decision, declineNote)
+                    : requests.act(actor, id, decision, declineNote, end);
+            if (!changed) {
                 String notice = decision == AccessRequests.Action.WITHDRAW
                         ? "Access skipped your withdrawal because the request had already changed."
                         : "Access skipped your decision because the request had already changed.";
                 redirect.addFlashAttribute("requestActionNotice", notice);
             }
+        } catch (DateTimeParseException | AccessRequests.InvalidTemporaryEnd invalid) {
+            response.setStatus(400);
+            model.addAttribute("approvalEndError", invalid instanceof DateTimeParseException
+                    ? INVALID_END_FORMAT : invalid.getMessage());
+            model.addAttribute("approvedEnd", approvedEnd);
+            return detail(id, page, null, "", actor, model);
         } catch (AccessRequests.InvalidDeclineNote invalid) {
             response.setStatus(400);
             model.addAttribute("declineNoteError", invalid.getMessage());
@@ -257,11 +288,36 @@ class RequestController {
         }
         var detail = requests.detail(actor, id);
         model.addAttribute("detail", detail);
+        var temporary = detail.temporary();
+        if (temporary != null) {
+            var submittedAt = detail.history().getFirst().at();
+            model.addAttribute("requestedDuration", duration(submittedAt, temporary.requestedEnd()));
+            detail.history().stream().filter(event -> "Approved".equals(event.state())).findFirst()
+                    .ifPresent(event -> model.addAttribute("approvedDuration", duration(event.at(), temporary.approvedEnd())));
+        }
         if (detail.mine()) model.addAttribute("navigation", CatalogueNavigation.from(page, search));
         model.addAttribute("id", id);
         model.addAttribute("page", page);
         model.addAttribute("awaitingGrantPage", awaitingGrantPage);
         return "request-detail";
+    }
+
+    private static Instant parseEnd(String input) {
+        if (input == null || input.isBlank()) return null;
+        var end = OffsetDateTime.parse(input.strip());
+        if (end.getYear() < 1 || end.getYear() > 9999) throw new DateTimeParseException(INVALID_END_FORMAT, input, 0);
+        return end.toInstant();
+    }
+
+    private static String duration(Instant start, Instant end) {
+        if (end == null || !end.isAfter(start)) return null;
+        var duration = Duration.between(start, end);
+        var parts = new StringJoiner(" ");
+        if (duration.toDaysPart() > 0) parts.add(duration.toDaysPart() + "d");
+        if (duration.toHoursPart() > 0) parts.add(duration.toHoursPart() + "h");
+        if (duration.toMinutesPart() > 0) parts.add(duration.toMinutesPart() + "m");
+        if (duration.toSecondsPart() > 0) parts.add(duration.toSecondsPart() + "s");
+        return parts.length() == 0 ? "less than 1s" : parts.toString();
     }
 
     @ExceptionHandler({MetadataUnavailable.class, DataAccessResourceFailureException.class})

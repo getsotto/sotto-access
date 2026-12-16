@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -38,11 +39,13 @@ import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.GrantCheck;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
+import uk.co.getsotto.access.sotto.WorkflowDelegation;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static uk.co.getsotto.access.requests.AccessRequests.Action.*;
 import static uk.co.getsotto.access.sotto.ConnectionApi.GrantStatus.*;
@@ -106,6 +109,61 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void temporaryApprovalPreservesTheProposalAndRejectsElapsedOrUnreviewedDecisions() throws Exception {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        var proposed = Instant.parse("2099-12-01T10:00:00Z");
+        var approved = proposed.minus(Duration.ofHours(1));
+        assertThat(requests.submit(actor, org, "env", "handover", proposed).problem()).contains("unavailable");
+        when(connections.temporarySupported(org, attempt, "env", actor.userId())).thenReturn(true);
+        assertThat(requests.inspect(actor, org, "env").temporaryAvailable()).isTrue();
+        assertThat(requests.submit(actor, org, "env", "handover", Instant.EPOCH).open()).isNull();
+
+        var id = requests.submit(actor, org, "env", "handover", proposed).open().id();
+        assertThat(requests.detail(reviewer, id).temporary().requestedEnd()).isEqualTo(proposed);
+        String token = "a".repeat(43);
+        var delegation = mock(WorkflowDelegation.class);
+        when(delegation.authenticateForAction(token)).thenReturn(reviewer);
+        var mvc = MockMvcBuilders.standaloneSetup(new WorkflowActionController(delegation, requests)).build();
+        var key = UUID.randomUUID();
+        String actionPath = "/api/workflow/v1/requests/" + id + "/actions";
+        mvc.perform(post(actionPath).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"action":"approve","expectedState":"Pending"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("conflict"))
+                .andExpect(jsonPath("$.currentState").value("Pending"))
+                .andExpect(jsonPath("$.browserPath").value("/requests/" + id));
+        assertThat(db.queryForObject("SELECT count(*) FROM workflow_action_retries WHERE retry_key = ?", Long.class, key))
+                .isZero();
+        mvc.perform(post(actionPath).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"action":"approve","expectedState":"Approved"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.browserPath").doesNotHaveJsonPath());
+        when(delegation.authenticateForAction(token)).thenReturn(actor);
+        mvc.perform(post(actionPath).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"action":"approve","expectedState":"Pending"}
+                                """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.browserPath").doesNotHaveJsonPath());
+        assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE, null, Instant.EPOCH))
+                .isInstanceOf(AccessRequests.InvalidTemporaryEnd.class);
+        assertThat(requests.detail(reviewer, id).history()).extracting(AccessRequests.Event::state).containsExactly("Pending");
+
+        assertThat(requests.act(reviewer, id, APPROVE, null, approved)).isTrue();
+        var detail = requests.detail(actor, id);
+        assertThat(detail.temporary()).isEqualTo(new AccessRequests.Temporary(proposed, approved, "awaiting_grant", null));
+        assertThat(detail.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved");
+    }
+
+    @Test
     void grantDigestCoalescesOverdueApprovalsAndRequiresFreshEvidenceAndReviewAccess() throws Exception {
         Instant threshold = Instant.parse("2090-02-02T00:00:00Z");
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
@@ -157,6 +215,38 @@ class AccessRequestsPostgresIT {
         assertThat(refreshed.inbox(reviewer, org, 1).grantDigest().count()).isOne();
         refreshed.setEnabled(reviewer, org, false);
         assertThat(refreshed.inbox(reviewer, org, 1).grantDigest()).isNull();
+    }
+
+    @Test
+    void elapsedTemporaryApprovalIsRemovedFromGrantWorkAndReminders() {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        var notifications = reminders(now, true);
+        notifications.setEnabled(reviewer, org, true);
+        var expired = UUID.randomUUID();
+        var approvedAt = java.sql.Timestamp.from(now.minus(Duration.ofDays(2)));
+        var end = java.sql.Timestamp.from(now.minus(Duration.ofHours(1)));
+        var permanent = datedRequest("Approved", approvedAt.toInstant());
+        db.update("""
+                INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, state, requested_end_at)
+                VALUES (?, ?, ?, 'env', ?, 'Temporary', 'Approved', ?)
+                """, expired, actor.issuer(), org, actor.userId(), end);
+        db.update("""
+                INSERT INTO request_history (request_id, state, actor_id, recorded_at, approved_end_at)
+                VALUES (?, 'Pending', ?, ?, NULL), (?, 'Approved', ?, ?, ?)
+                """, expired, actor.userId(), approvedAt, expired, reviewer.userId(), approvedAt, end);
+        db.update("UPDATE access_requests SET grant_absent_attempt = ?, next_check_at = ? WHERE id IN (?, ?)",
+                attempt, java.sql.Timestamp.from(now.plusSeconds(60)), permanent, expired);
+
+        assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id)
+                .containsExactly(permanent);
+        assertThat(requests.workflowQueue(reviewer, org, null, true).entries()).extracting(AccessRequests.QueueEntry::id)
+                .containsExactly(permanent);
+        assertThat(requests.dashboard(reviewer, org).review().awaitingGrant()).isOne();
+        assertThat(notifications.inbox(reviewer, org, 1).grantDigest().count()).isOne();
+        assertThat(requests.detail(actor, expired).approvalElapsed()).isTrue();
+        assertThat(requests.detail(actor, expired).temporary().approvedEnd()).isEqualTo(end.toInstant());
     }
 
     private RequestNotifications reminders(Instant now, boolean enabled) {

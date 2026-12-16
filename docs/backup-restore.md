@@ -48,6 +48,21 @@ Use a current authoritative Sotto issuer. If Sotto also needs recovery, complete
 
 4. Mount the matching keyring and deployment keypair. Use the same registered issuer, client ID and callbacks, enable organisation connections and apply the current history retention setting. Point `SPRING_DATASOURCE_URL` at the recovery database and start the new Access build. Normal Flyway startup preserves the guard on older organisation archives. Keep older builds pointed away from this database.
 
+### Temporary access decision recovery
+
+Prefer recovery with a build that supports the current Access schema. Before returning
+to an older build or restoring a pre-upgrade dump, pause the affected workflow and preserve
+a post-upgrade Access archive within the existing backup controls. The archive preserves
+the requested end, the reviewed end and the tracked grant generation. An older image
+cannot represent those decisions.
+
+Reconcile affected requests from the preserved Access archive against current grants
+with an authorised Sotto key holder. Check the generation, recorded deadline,
+and confirmed removal before resuming the workflow. Preserve the review event even
+when a surviving grant differs from the approved terms. Re-establish the reviewed
+decision before resuming if the archive lacks it. Use the existing guarded restore
+checks and history retention rules for the recovered service.
+
 ## Track verification and recover a connection
 
 The worker checks up to 16 due organisations per scan using signed Sotto status. Each claim records a retry time before the network call. An unavailable issuer, a missing prior link or a pending deletion leaves the organisation blocked. The next attempt becomes due after one minute. Restarting Access preserves both completed work and outstanding checks.
