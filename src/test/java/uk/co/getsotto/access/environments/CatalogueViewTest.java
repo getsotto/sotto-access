@@ -91,21 +91,22 @@ class CatalogueViewTest {
                 new EnvironmentCatalogue.PublishedLabel("Payments", 4), List.of());
         var token = new EnvironmentCatalogue.PolicyToken(attempt, 4, 0);
         String instructions = "<script>alert(1)</script>";
-        doReturn(new EnvironmentCatalogue.PolicyResult(editor, instructions, 200, null)).when(catalogue)
-                .reviewPolicy(owner, ORG, "payments", token, EnvironmentCatalogue.PolicyAction.PREVIEW, instructions);
+        doReturn(new EnvironmentCatalogue.PolicyResult(editor, instructions, "3", 200, null, false)).when(catalogue)
+                .reviewPolicy(owner, ORG, "payments", token, EnvironmentCatalogue.PolicyAction.PREVIEW, instructions, "3");
 
         var result = mvc.perform(post(CATALOGUE + "/payments/review-policy")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("attempt", attempt.toString()).param("publicationVersion", "4").param("version", "0")
-                        .param("action", "preview").param("instructions", instructions))
+                        .param("action", "preview").param("instructions", instructions).param("reviewerThreshold", "3"))
                 .andExpect(status().isOk()).andReturn();
         String html = result.getResponse().getContentAsString();
         assertThat(html).containsPattern(
-                "<section>\\s*<h2>Reviewer preview</h2>\\s*<pre>&lt;script&gt;alert\\(1\\)&lt;/script&gt;</pre>")
+                "<section>\\s*<h2>Reviewer preview</h2>\\s*<p>Required approvals: <span>3</span></p>\\s*<pre>&lt;script&gt;alert\\(1\\)&lt;/script&gt;</pre>")
                 .doesNotContain(instructions);
         assertThat(input(html, "attempt")).contains("value=\"" + attempt + "\"");
         assertThat(input(html, "publicationVersion")).contains("value=\"4\"");
         assertThat(input(html, "version")).contains("value=\"0\"");
+        assertThat(input(html, "reviewerThreshold")).contains("min=\"1\"", "max=\"10\"", "value=\"3\"");
     }
 
     @Test
