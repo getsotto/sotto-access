@@ -94,7 +94,10 @@ public class ConnectionApi {
 
     public enum DeadlineStatus { PERMANENT, SCHEDULED, OVERDUE, REMOVED, UNAVAILABLE }
 
-    public record DeadlineObservation(DeadlineStatus status, Long generation, Instant deadlineAt, boolean supported) {
+    public record DeadlineObservation(DeadlineStatus status, Long generation, Instant deadlineAt, boolean supported, Long deadlineRevision) {
+        public DeadlineObservation(DeadlineStatus status, Long generation, Instant deadlineAt, boolean supported) {
+            this(status, generation, deadlineAt, supported, null);
+        }
         public DeadlineObservation(DeadlineStatus status, Long generation) {
             this(status, generation, null, false);
         }
@@ -108,6 +111,7 @@ public class ConnectionApi {
         String route = "environments/" + environment + "/members/" + user
                 + "/grant-deadline-status?include_deadline=true";
         if (trackedGeneration != null) route += "&grant_generation=" + trackedGeneration;
+        route += "&include_revision=true";
         JsonNode data;
         try {
             data = client.scopedGet(credential, route, JsonNode.class);
@@ -136,7 +140,13 @@ public class ConnectionApi {
         long value = generation.asLong(-1);
         if (!generation.isIntegralNumber() || !generation.canConvertToLong() || value <= 0
                 || (trackedGeneration != null && value != trackedGeneration)) throw invalid();
-        return new DeadlineObservation(status, value, deadline, supported);
+        var revision = data.path("deadline_revision");
+        Long deadlineRevision = null;
+        if (!revision.isMissingNode() && !revision.isNull()) {
+            if (!revision.isIntegralNumber() || !revision.canConvertToLong() || revision.asLong(-1) < 0) throw invalid();
+            deadlineRevision = revision.asLong();
+        }
+        return new DeadlineObservation(status, value, deadline, supported, deadlineRevision);
     }
 
     private static Instant readDeadline(JsonNode deadline) throws SottoClient.Failure {

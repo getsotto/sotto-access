@@ -249,6 +249,27 @@ class AccessRequestsPostgresIT {
         assertThat(requests.detail(actor, expired).temporary().approvedEnd()).isEqualTo(end.toInstant());
     }
 
+    @Test
+    void unpublicationClosesRenewalsBeforeTheEnvironmentCanBeRepublished() throws Exception {
+        var manager = new SottoIdentity(actor.issuer(), "manager");
+        publicationManager(manager, ConnectionApi.Role.ADMIN);
+        UUID id = UUID.randomUUID();
+        db.update("""
+                INSERT INTO access_renewal_requests (id, issuer, org_id, env_id, requester_id,
+                    grant_generation, deadline_revision, grant_end_at, requested_end_at, state)
+                VALUES (?, ?, ?, 'env', 'member', 10, 0, '2099-01-01', '2099-01-02', 'Approved')
+                """, id, actor.issuer(), org);
+        var preview = publication.preview(manager, org, "env");
+        assertThat(preview.approved()).isOne();
+        publication.confirm(manager, org, "env", preview.version());
+        db.update("UPDATE environment_publications SET published=true WHERE issuer=? AND org_id=? AND env_id='env'",
+                actor.issuer(), org);
+        assertThat(db.queryForObject("SELECT state FROM access_renewal_requests WHERE id = ?", String.class, id))
+                .isEqualTo("Closed");
+        assertThat(db.queryForObject("SELECT actor_id FROM renewal_history WHERE renewal_id = ? AND state = 'Closed'",
+                String.class, id)).isEqualTo(manager.userId());
+    }
+
     private RequestNotifications reminders(Instant now, boolean enabled) {
         return new RequestNotifications(connections, db, tx, Clock.fixed(now, ZoneOffset.UTC), enabled, Duration.ofHours(24));
     }
@@ -726,6 +747,72 @@ class AccessRequestsPostgresIT {
                 .isInstanceOf(AccessRequests.EligibilityDenied.class);
         assertThat(requests.workflowAct(actor, id, UUID.randomUUID(), WITHDRAW, "Pending", null).state())
                 .isEqualTo("Withdrawn");
+    }
+
+    @Test
+    void workflowReviewerDecisionsHandOffWithoutConsumingTheKey() throws Exception {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        db.update("""
+                INSERT INTO environment_review_policies (issuer, org_id, env_id, version, review_instructions, author_id)
+                VALUES (?, ?, 'env', 1, 'Confirm the change window.', 'reviewer')
+                """, actor.issuer(), org);
+        var delegation = mock(WorkflowDelegation.class);
+        String token = "a".repeat(43);
+        when(delegation.authenticateForAction(token)).thenReturn(reviewer);
+        var mvc = MockMvcBuilders.standaloneSetup(new WorkflowActionController(delegation, requests)).build();
+
+        for (var action : List.of(APPROVE, DECLINE)) {
+            UUID id = requests.submit(actor, org, "env", null).open().id();
+            var key = UUID.randomUUID();
+            mvc.perform(post("/access/api/workflow/v1/requests/" + id + "/actions").contextPath("/access")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"action":"%s","expectedState":"Pending"}
+                                    """.formatted(action == APPROVE ? "approve" : "decline")))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error").value("conflict"))
+                    .andExpect(jsonPath("$.currentState").value("Pending"))
+                    .andExpect(jsonPath("$.browserPath").value("/access/requests/" + id));
+            assertThat(requests.detail(reviewer, id).history()).extracting(AccessRequests.Event::state)
+                    .containsExactly("Pending");
+            assertThat(db.queryForObject("SELECT count(*) FROM workflow_action_retries WHERE retry_key = ?", Long.class, key))
+                    .isZero();
+            assertThat(requests.act(reviewer, id, action, null)).isTrue();
+            if (action == APPROVE) assertThat(requests.act(actor, id, WITHDRAW, null)).isTrue();
+        }
+    }
+
+    @Test
+    void workflowCustomInstructionsHandOffWhileCommittedSubmissionsStillReplay() throws Exception {
+        var retainedKey = UUID.randomUUID();
+        var original = requests.workflowSubmit(actor, org, "env", retainedKey, null);
+        assertThat(requests.act(actor, original.id(), WITHDRAW, null)).isTrue();
+        db.update("""
+                INSERT INTO environment_review_policies (issuer, org_id, env_id, version, review_instructions, author_id)
+                VALUES (?, ?, 'env', 1, 'Confirm the change window.', 'reviewer')
+                """, actor.issuer(), org);
+        assertThat(requests.workflowSubmit(actor, org, "env", retainedKey, null)).isEqualTo(original);
+
+        var delegation = mock(WorkflowDelegation.class);
+        String token = "a".repeat(43);
+        when(delegation.authenticateForAction(token)).thenReturn(actor);
+        var mvc = MockMvcBuilders.standaloneSetup(new WorkflowActionController(delegation, requests)).build();
+        var key = UUID.randomUUID();
+        String path = "/orgs/" + org + "/environments/env";
+        mvc.perform(post("/access/api/workflow/v1" + path + "/requests").contextPath("/access")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("conflict"))
+                .andExpect(jsonPath("$.currentState").hasJsonPath())
+                .andExpect(jsonPath("$.currentState").isEmpty())
+                .andExpect(jsonPath("$.browserPath").value("/access" + path));
+        assertThat(requests.inspect(actor, org, "env").open()).isNull();
+        assertThat(db.queryForObject("SELECT count(*) FROM workflow_action_retries WHERE retry_key = ?", Long.class, key))
+                .isZero();
+        assertThat(requests.submit(actor, org, "env", null, null, 1).open().state()).isEqualTo("Pending");
     }
 
     @Test
