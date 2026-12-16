@@ -70,7 +70,7 @@ class TemporaryAccessRenewalsIT {
                 URI intake = URI.create(page + "/renewals");
                 var form = signInAt(requesterWeb, requester, intake);
                 Instant agreed = first.plusSeconds(600);
-                var submitted = postForm(requesterWeb, intake, "requestedEnd=" + encode(agreed.toString())
+                var submitted = postForm(requesterWeb, intake, "grantGeneration=" + generation + "&deadlineRevision=0&requestedEnd=" + encode(agreed.toString())
                         + "&_csrf=" + encode(csrf(form.body())));
                 assertThat(submitted.statusCode()).isEqualTo(303);
                 URI detail = SETUP.resolve(location(submitted));
@@ -88,7 +88,7 @@ class TemporaryAccessRenewalsIT {
                 await().atMost(Duration.ofSeconds(75)).untilAsserted(() -> assertThat(state(db, id)).isEqualTo("Fulfilled"));
                 assertThat(request(requesterWeb, detail, null).body()).contains("Fulfilled");
                 var nextForm = request(requesterWeb, intake, null);
-                var next = postForm(requesterWeb, intake, "requestedEnd=" + encode(agreed.plusSeconds(600).toString())
+                var next = postForm(requesterWeb, intake, "grantGeneration=" + generation + "&deadlineRevision=1&requestedEnd=" + encode(agreed.plusSeconds(600).toString())
                         + "&_csrf=" + encode(csrf(nextForm.body())));
                 assertThat(next.statusCode()).isEqualTo(303);
                 URI nextDetail = SETUP.resolve(location(next));
@@ -98,12 +98,15 @@ class TemporaryAccessRenewalsIT {
                 assertThat(declined.statusCode()).isEqualTo(303);
                 assertThat(request(requesterWeb, nextDetail, null).body()).contains("Declined");
                 var afterDecline = ProtocolFixture.JSON.readTree(call(api, list, "GET", owner.cookie(), null, 200).body());
+                int matches = 0;
                 for (var holder : afterDecline.required("items")) {
                     if (holder.required("user_id").asString().equals(requesterId)) {
+                        matches++;
                         assertThat(holder.required("deadline_revision").asLong()).isEqualTo(1);
                         assertThat(Instant.parse(holder.required("deadline_at").asString())).isEqualTo(agreed);
                     }
                 }
+                assertThat(matches).isOne();
             }
         }
     }
