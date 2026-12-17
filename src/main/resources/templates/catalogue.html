@@ -21,6 +21,7 @@
         <button type="submit">Search</button>
         <a th:unless="${search.isEmpty()}" th:href="@{/orgs/{org}/environments(org=${org})}">Clear search</a>
     </form>
+    <h2>Environments</h2>
     <p th:if="${catalogue.entries.isEmpty()}">
         <span th:text="${search.isEmpty() ? 'No published environments on this page.' : 'No environments match your search on this page.'}"></span>
         <a th:if="${firstPage}" th:href="@{${firstPage}}">Go to first page</a>
