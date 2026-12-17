@@ -23,7 +23,7 @@
     <p th:unless="${queue.reviewAllowed}">Your current Sotto Cloud eligibility allows reading request history. Review actions are unavailable.</p>
     <p th:if="${queue.entries.isEmpty()}">
         <th:block th:text="${awaitingGrant ? 'No approved requests awaiting a grant on this page.' : 'No pending requests to review on this page.'}"></th:block>
-        <a th:if="${page > 2}" th:href="${queuePath}">Go to first page</a>
+        <a th:if="${page > 1}" th:href="${queuePath}">Go to first page</a>
     </p>
     <label th:unless="${queue.entries.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
     <ul th:unless="${queue.entries.isEmpty()}">

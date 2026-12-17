@@ -710,12 +710,28 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {1, 2})
-    void theFirstTwoEmptyQueuePagesNeedNoAdditionalLink(int queuePage) throws Exception {
+    @CsvSource(value = {
+            "/orgs/test-org/reviews|No pending requests to review on this page.",
+            "/orgs/test-org/reviews/awaiting-grant|No approved requests awaiting a grant on this page."
+    }, delimiter = '|')
+    void anEmptySecondQueuePageLinksDirectlyBackToTheFirstPage(String path, String emptyMessage) throws Exception {
         var reviewer = signIn("reviewer");
-        when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+        var empty = new AccessRequests.QueuePage(List.of(), false, true);
+        when(requests.queue(reviewer, ORG, 2)).thenReturn(empty);
+        when(requests.awaitingGrant(reviewer, ORG, 2)).thenReturn(empty);
 
-        assertThat(page(QUEUE + "?page=" + queuePage)).doesNotContain("Go to first page");
+        assertThat(page(path + "?page=2"))
+                .contains(emptyMessage,
+                        "href=\"" + path + "\">Go to first page</a>",
+                        "href=\"" + path + "?page=1\">Previous page</a>");
+    }
+
+    @Test
+    void anEmptyFirstQueuePageNeedsNoAdditionalLink() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        assertThat(page(QUEUE)).doesNotContain("Go to first page");
     }
 
     @ParameterizedTest
