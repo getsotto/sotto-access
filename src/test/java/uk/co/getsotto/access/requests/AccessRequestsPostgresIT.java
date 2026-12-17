@@ -623,8 +623,10 @@ class AccessRequestsPostgresIT {
         assertThat(summary.review()).isEqualTo(new AccessRequests.Outstanding(1, 1));
         assertThat(summary.activity()).extracting(AccessRequests.Activity::state).contains("Approved");
 
+        assertThat(summary.canScheduleGrantReviews()).isTrue();
         when(role.role()).thenReturn(ConnectionApi.Role.ADMIN);
-        assertThat(requests.dashboard(reviewer, org)).isEqualTo(summary);
+        assertThat(requests.dashboard(reviewer, org)).isEqualTo(
+                new AccessRequests.Dashboard(summary.own(), summary.review(), summary.activity(), false));
         when(role.role()).thenReturn(ConnectionApi.Role.MEMBER);
         assertThat(requests.dashboard(reviewer, org)).isEqualTo(
                 new AccessRequests.Dashboard(summary.own(), null, List.of(), false));
@@ -634,7 +636,7 @@ class AccessRequestsPostgresIT {
         when(connections.eligibility(org, reviewer, attempt))
                 .thenReturn(new ConnectionApi.Eligibility(false, false, true, true));
         assertThat(requests.dashboard(reviewer, org)).isEqualTo(
-                new AccessRequests.Dashboard(summary.own(), null, List.of(), true));
+                new AccessRequests.Dashboard(summary.own(), null, List.of(), true, true));
         when(connections.eligibility(org, reviewer, attempt)).thenThrow(new OrganisationConnections.MetadataUnavailable());
         assertThatThrownBy(() -> requests.dashboard(reviewer, org))
                 .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
