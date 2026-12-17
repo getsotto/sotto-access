@@ -104,13 +104,16 @@ class GrantReviewCampaignsPostgresIT {
         assertThat(waiting.evidence()).isNull();
         assertThat(waiting.grants()).isEmpty();
         assertThat(service.authorise(owner, "org", campaign).activeAttempt()).isEqualTo(attempt);
-        service.importEvidence(owner, "org", campaign, evidence(Set.of("prod"), 5L));
-        var refreshed = service.page(owner, "org", campaign, 0).grants().getFirst().grantId();
+        assertThatThrownBy(() -> service.importEvidence(owner, "org", campaign, original))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("before the campaign restarted");
+        var restarted = at(START.plusMinutes(1));
+        restarted.importEvidence(owner, "org", campaign, evidence(Set.of("prod"), 5L, START.plusMinutes(1)));
+        var refreshed = restarted.page(owner, "org", campaign, 0).grants().getFirst().grantId();
         assertThat(refreshed).isNotEqualTo(grant);
-        service.assign(owner, "org", campaign, refreshed, admin.userId());
-        service.decide(admin, "org", campaign, refreshed, Decision.KEEP, "Still needed after refresh");
-        service.complete(owner, "org", campaign);
-        assertThat(service.page(owner, "org", campaign, 0).state()).isEqualTo("Completed");
+        restarted.assign(owner, "org", campaign, refreshed, admin.userId());
+        restarted.decide(admin, "org", campaign, refreshed, Decision.KEEP, "Still needed after refresh");
+        restarted.complete(owner, "org", campaign);
+        assertThat(restarted.page(owner, "org", campaign, 0).state()).isEqualTo("Completed");
     }
 
     @Test
@@ -207,13 +210,13 @@ class GrantReviewCampaignsPostgresIT {
     }
 
     private VerifiedEvidence evidence(Set<String> scope) {
-        return evidence(scope, 4L);
+        return evidence(scope, 4L, START);
     }
 
-    private VerifiedEvidence evidence(Set<String> scope, long revision) {
+    private VerifiedEvidence evidence(Set<String> scope, long revision, OffsetDateTime finished) {
         return new VerifiedEvidence(issuer, "org", attempt, campaign, owner.userId(), scope,
-                START.minusMinutes(1).toInstant(), START.toInstant(),
-                List.of(new EnvironmentInventory("prod", UUID.randomUUID(), START.minusSeconds(30).toInstant(),
+                finished.minusMinutes(1).toInstant(), finished.toInstant(),
+                List.of(new EnvironmentInventory("prod", UUID.randomUUID(), finished.minusSeconds(30).toInstant(),
                         List.of(new InventoryGrant(owner.userId(), 3L, revision)))));
     }
 

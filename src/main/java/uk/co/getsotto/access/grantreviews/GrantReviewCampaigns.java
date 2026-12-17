@@ -70,6 +70,11 @@ public class GrantReviewCampaigns {
         validate(evidence, importedAt);
         transaction.executeWithoutResult(tx -> {
             lockCampaign(owner, campaignId, "WaitingOwnerAuthorisation");
+            var restartedAt = db.queryForObject("SELECT restarted_at FROM grant_review_campaigns WHERE id = ?",
+                    (rs, row) -> rs.getObject(1, OffsetDateTime.class), campaignId);
+            if (restartedAt != null && evidence.fetchStartedAt().isBefore(restartedAt.toInstant())) {
+                throw new IllegalStateException("Inventory collection started before the campaign restarted.");
+            }
             db.update("""
                     INSERT INTO grant_review_evidence
                         (campaign_id, fetch_started_at, fetch_finished_at, imported_at, imported_by,
@@ -299,7 +304,8 @@ public class GrantReviewCampaigns {
         transaction.executeWithoutResult(tx -> {
             lockCampaign(owner, campaignId, "InReview");
             db.update("DELETE FROM grant_review_evidence WHERE campaign_id = ?", campaignId);
-            setState(campaignId, "WaitingOwnerAuthorisation");
+            db.update("UPDATE grant_review_campaigns SET state = 'WaitingOwnerAuthorisation', restarted_at = ? WHERE id = ?",
+                    now(), campaignId);
         });
     }
 
