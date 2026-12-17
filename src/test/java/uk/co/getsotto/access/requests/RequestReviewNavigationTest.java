@@ -1,6 +1,7 @@
 package uk.co.getsotto.access.requests;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.mock.web.MockHttpSession;
@@ -1101,6 +1103,16 @@ class RequestReviewNavigationTest {
                 "datetime=\"" + approved + "\"", "9 Dec 2026, 00:45 UTC",
                 "src=\"/js/request-history-time.js\"", "<label id=\"request-time-zone\" class=\"screen-only\" hidden>",
                 "<input type=\"checkbox\" autocomplete=\"off\"> Show local time");
+    }
+
+    @Test
+    void requesterIdWrapsInsteadOfWideningTheHistory() throws Exception {
+        var requester = signIn("requester");
+        when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true));
+
+        assertThat(page(history)).contains("<dt>Requested by</dt><dd class=\"requester\">requester</dd>");
+        assertThat(new ClassPathResource("static/css/access.css").getContentAsString(StandardCharsets.UTF_8))
+                .containsPattern("\\.requester\\b[^{]*\\{\\s*overflow-wrap: anywhere;");
     }
 
     @Test
