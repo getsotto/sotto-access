@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,14 +24,16 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final String IDENTIFIER = "[A-Za-z0-9_-]{1,128}";
     private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
     private static final String PAGE_NUMBER = "0*([1-9][0-9]{0,9})";
-    private static final String AWAITING_GRANT_PAGE = "awaitingGrantPage";
+    /** Request history keeps the list page it was opened from, so its back link can return there. */
+    private static final List<String> LIST_PAGES = List.of("awaitingGrantPage", "openPage", "completedPage");
     private static final Pattern PAGE_VALUE = Pattern.compile(PAGE_NUMBER);
     private static final Pattern SEARCH_RETURN_PATH = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + "(?:/(?:edit-label|review-policy|unpublish))?)?)");
     private static final Pattern CATALOGUE_SEARCH_RETURN = Pattern.compile(
             SEARCH_RETURN_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
-    private static final Pattern AWAITING_GRANT_RETURN = Pattern.compile(REQUEST_PATH + "[?]" + AWAITING_GRANT_PAGE + "=" + PAGE_NUMBER);
+    private static final Pattern LIST_PAGE_RETURN =
+            Pattern.compile(REQUEST_PATH + "[?](?:" + String.join("|", LIST_PAGES) + ")=" + PAGE_NUMBER);
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next)");
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + RENEWAL_PATH + "|" + ORGANISATION
@@ -45,7 +48,7 @@ final class LoginBoundary extends OncePerRequestFilter {
     static boolean allowed(String path) {
         if (path == null) return false;
         if ("/".equals(path) || UNPAGINATED_ORGANISATION_PATH.matcher(path).matches()) return true;
-        return validPage(PATH_WITH_OPTIONAL_PAGE.matcher(path)) || validPage(AWAITING_GRANT_RETURN.matcher(path))
+        return validPage(PATH_WITH_OPTIONAL_PAGE.matcher(path)) || validPage(LIST_PAGE_RETURN.matcher(path))
                 || validPage(CATALOGUE_SEARCH_RETURN.matcher(path));
     }
 
@@ -59,10 +62,18 @@ final class LoginBoundary extends OncePerRequestFilter {
             response.sendError(401);
             return;
         }
+        boolean requestHistory = REQUEST_HISTORY.matcher(path).matches();
+        // Request history itself refuses both, because a request is on only one of the two lists.
+        if (requestHistory && request.getParameter("openPage") != null && request.getParameter("completedPage") != null) {
+            response.sendError(400);
+            return;
+        }
         String target = path;
-        boolean awaitingGrant = REQUEST_HISTORY.matcher(path).matches() && request.getParameterValues(AWAITING_GRANT_PAGE) != null;
+        String listPage = requestHistory
+                ? LIST_PAGES.stream().filter(name -> request.getParameterValues(name) != null).findFirst().orElse(null)
+                : null;
         if (PATH_WITH_OPTIONAL_PAGE.matcher(path).matches()) {
-            String parameter = awaitingGrant ? AWAITING_GRANT_PAGE : "page";
+            String parameter = listPage != null ? listPage : "page";
             String[] pages = request.getParameterValues(parameter);
             if (pages != null) {
                 if (pages.length != 1 || !validPage(PAGE_VALUE.matcher(pages[0]))) {
@@ -72,7 +83,7 @@ final class LoginBoundary extends OncePerRequestFilter {
                 target += "?" + parameter + "=" + pages[0];
             }
         }
-        if (!awaitingGrant && SEARCH_RETURN_PATH.matcher(path).matches()) {
+        if (listPage == null && SEARCH_RETURN_PATH.matcher(path).matches()) {
             String[] searches = request.getParameterValues("q");
             if (searches != null) {
                 if (searches.length != 1) {
