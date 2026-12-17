@@ -69,6 +69,13 @@
         <form th:if="${owner and inReview}" method="post" th:action="${campaignPath + '/complete'}">
             <button type="submit">Complete campaign</button>
         </form>
+        <details th:if="${owner and inReview}">
+            <summary>Restart with fresh evidence</summary>
+            <p>Restarting discards this campaign’s collected inventory, assignments and decisions. Pending removal follow-up is kept.</p>
+            <form method="post" th:action="${campaignPath + '/restart'}">
+                <button type="submit">Discard evidence and restart</button>
+            </form>
+        </details>
     </section>
     <section th:if="${!removals.isEmpty()}">
         <h2>Removals awaiting Sotto confirmation</h2>

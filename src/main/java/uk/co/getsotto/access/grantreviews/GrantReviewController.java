@@ -119,6 +119,13 @@ class GrantReviewController {
         return campaignRedirect(org, campaign, response);
     }
 
+    @PostMapping(path = "/{campaign}/restart", consumes = "application/x-www-form-urlencoded")
+    String restart(@PathVariable String org, @PathVariable UUID campaign,
+            @AuthenticationPrincipal SottoIdentity actor, HttpServletResponse response) {
+        campaigns.restart(actor, org, campaign);
+        return campaignRedirect(org, campaign, response);
+    }
+
     @PostMapping(path = "/{campaign}/complete", consumes = "application/x-www-form-urlencoded")
     String complete(@PathVariable String org, @PathVariable UUID campaign,
             @AuthenticationPrincipal SottoIdentity actor, HttpServletResponse response) {

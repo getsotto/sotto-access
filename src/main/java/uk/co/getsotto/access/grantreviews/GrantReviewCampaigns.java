@@ -29,7 +29,7 @@ public class GrantReviewCampaigns {
 
     public static final class StaleGrant extends IllegalStateException {
         public StaleGrant() {
-            super("The grant changed since evidence was collected. Start a new review with fresh evidence.");
+            super("The grant changed since evidence was collected. Ask an owner to restart the campaign with fresh evidence.");
         }
     }
 
@@ -292,6 +292,15 @@ public class GrantReviewCampaigns {
         } catch (MetadataUnavailable | AccessDeniedException unavailable) {
             return false;
         }
+    }
+
+    public void restart(SottoIdentity actor, String org, UUID campaignId) {
+        Member owner = requireReviewer(actor, org, true);
+        transaction.executeWithoutResult(tx -> {
+            lockCampaign(owner, campaignId, "InReview");
+            db.update("DELETE FROM grant_review_evidence WHERE campaign_id = ?", campaignId);
+            setState(campaignId, "WaitingOwnerAuthorisation");
+        });
     }
 
     public void complete(SottoIdentity actor, String org, UUID campaignId) {

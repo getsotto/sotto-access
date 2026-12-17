@@ -86,6 +86,34 @@ class GrantReviewCampaignsPostgresIT {
     }
 
     @Test
+    void onlyAnOwnerCanRestartAndReviewFreshEvidence() {
+        var service = at(START);
+        var original = evidence(Set.of("prod"));
+        service.importEvidence(owner, "org", campaign, original);
+        var grant = service.page(owner, "org", campaign, 0).grants().getFirst().grantId();
+        service.assign(owner, "org", campaign, grant, admin.userId());
+        when(connections.grantInventoryObservation("org", attempt, "prod", owner.userId()))
+                .thenReturn(new InventoryObservation(true, 3L, 5L));
+        assertThatThrownBy(() -> service.decide(admin, "org", campaign, grant, Decision.KEEP, "Still needed"))
+                .isInstanceOf(GrantReviewCampaigns.StaleGrant.class);
+        assertThatThrownBy(() -> service.restart(admin, "org", campaign)).isInstanceOf(AccessDeniedException.class);
+
+        service.restart(owner, "org", campaign);
+        var waiting = service.page(owner, "org", campaign, 0);
+        assertThat(waiting.state()).isEqualTo("WaitingOwnerAuthorisation");
+        assertThat(waiting.evidence()).isNull();
+        assertThat(waiting.grants()).isEmpty();
+        assertThat(service.authorise(owner, "org", campaign).activeAttempt()).isEqualTo(attempt);
+        service.importEvidence(owner, "org", campaign, evidence(Set.of("prod"), 5L));
+        var refreshed = service.page(owner, "org", campaign, 0).grants().getFirst().grantId();
+        assertThat(refreshed).isNotEqualTo(grant);
+        service.assign(owner, "org", campaign, refreshed, admin.userId());
+        service.decide(admin, "org", campaign, refreshed, Decision.KEEP, "Still needed after refresh");
+        service.complete(owner, "org", campaign);
+        assertThat(service.page(owner, "org", campaign, 0).state()).isEqualTo("Completed");
+    }
+
+    @Test
     void incompleteScopeLeavesNoDurableEvidenceAndCannotBeSignedOff() {
         var service = at(START);
         assertThatThrownBy(() -> service.importEvidence(owner, "org", campaign, evidence(Set.of("prod", "test"))))
@@ -179,10 +207,14 @@ class GrantReviewCampaignsPostgresIT {
     }
 
     private VerifiedEvidence evidence(Set<String> scope) {
+        return evidence(scope, 4L);
+    }
+
+    private VerifiedEvidence evidence(Set<String> scope, long revision) {
         return new VerifiedEvidence(issuer, "org", attempt, campaign, owner.userId(), scope,
                 START.minusMinutes(1).toInstant(), START.toInstant(),
                 List.of(new EnvironmentInventory("prod", UUID.randomUUID(), START.minusSeconds(30).toInstant(),
-                        List.of(new InventoryGrant(owner.userId(), 3L, 4L)))));
+                        List.of(new InventoryGrant(owner.userId(), 3L, revision)))));
     }
 
     private GrantReviewCampaigns at(OffsetDateTime time) {

@@ -125,7 +125,7 @@ class SottoLogin {
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/orgs/{org}/environments", "/orgs/{org}/reviewer-groups", "/orgs/{org}/grant-reviews",
                         "/orgs/{org}/grant-reviews/{campaign}/inventory", "/orgs/{org}/grant-reviews/{campaign}/assignments",
                         "/orgs/{org}/grant-reviews/{campaign}/decisions", "/orgs/{org}/grant-reviews/{campaign}/complete",
-                        "/orgs/{org}/grant-reviews/{campaign}/confirm-removal",
+                        "/orgs/{org}/grant-reviews/{campaign}/confirm-removal", "/orgs/{org}/grant-reviews/{campaign}/restart",
                         "/orgs/{org}/environments/{env}/requests", "/orgs/{org}/environments/{env}/unpublish",
                         "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/environments/{env}/review-policy", "/orgs/{org}/notifications", "/requests/{id}/actions",
                         "/orgs/{org}/environments/{env}/renewals", "/renewals/{id}/actions").authenticated());
