@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import uk.co.getsotto.access.grantreviews.GrantReviewCampaigns;
 import uk.co.getsotto.access.grantreviews.GrantReviewSchedules;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,7 +15,7 @@ import static uk.co.getsotto.protocolgate.ConnectedFixture.*;
 
 class GrantReviewCampaignIT {
     @Test
-    void waitsForOwnerInventoryAndRejectsSelfReview(@TempDir Path temp) throws Exception {
+    void rehearsesOwnerAuthorisationReviewRemovalAndExport(@TempDir Path temp) throws Exception {
         var issuer = CloudIssuerFixture.load();
         try (var pg = postgres(); var api = FIXTURE.httpClient()) {
             pg.start();
@@ -77,7 +78,7 @@ class GrantReviewCampaignIT {
                         .statusCode()).isEqualTo(403);
                 assertThat(postForm(web, URI.create(page + "/assignments"),
                         form + "&reviewer=" + encode(owner.identity().userId())).statusCode()).isEqualTo(303);
-                assertThat(postForm(web, URI.create(page + "/decisions"), form + "&decision=KEEP&reason=Still+needed")
+                assertThat(postForm(web, URI.create(page + "/decisions"), form + "&decision=REMOVE&reason=No+longer+needed")
                         .statusCode()).isEqualTo(303);
                 String ownerGrant = db.queryForObject("""
                         SELECT grant_id FROM grant_review_grants WHERE campaign_id = ? AND subject_id = ?
@@ -93,6 +94,23 @@ class GrantReviewCampaignIT {
                         .statusCode()).isEqualTo(303);
                 assertThat(db.queryForObject("SELECT state FROM grant_review_campaigns WHERE id = ?", String.class,
                         campaign)).isEqualTo("Completed");
+
+                URI export = URI.create(page + "/export");
+                var evidence = request(web, export, null);
+                assertThat(evidence.statusCode()).isEqualTo(200);
+                assertThat(evidence.headers().firstValue("Cache-Control")).contains("no-store");
+                assertThat(evidence.body()).contains(recipientId, "REMOVE").doesNotContain(token, "AQID");
+                assertThat(request(reviewerWeb, export, null).statusCode()).isIn(403, 404);
+
+                var reviews = app.getBean(GrantReviewCampaigns.class);
+                reviews.reconcilePendingRemovals();
+                assertThat(db.queryForObject("SELECT count(*) FROM grant_review_pending_removals", Integer.class))
+                        .isEqualTo(1);
+                call(api, URI.create(members + "/" + recipientId), "DELETE", owner.cookie(), null, 200);
+                db.update("UPDATE grant_review_pending_removals SET retry_at = clock_timestamp()");
+                reviews.reconcilePendingRemovals();
+                assertThat(db.queryForObject("SELECT count(*) FROM grant_review_pending_removals", Integer.class))
+                        .isZero();
             }
         }
     }
