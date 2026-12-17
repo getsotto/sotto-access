@@ -22,6 +22,7 @@
     <form method="post" th:action="@{/orgs/{org}/reviewer-groups(org=${org})}" class="publication">
         <input type="hidden" name="attempt" th:value="${attempt}">
         <input th:if="${selected}" type="hidden" name="groupId" th:value="${selected.group.id}">
+        <input th:if="${revision != null}" type="hidden" name="revision" th:value="${revision}">
         <label for="label">Group name</label>
         <input id="label" name="label" required maxlength="100" th:value="${label}">
         <label for="memberIds">Sotto user IDs</label>

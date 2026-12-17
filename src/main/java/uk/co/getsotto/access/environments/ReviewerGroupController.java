@@ -36,7 +36,7 @@ class ReviewerGroupController {
 
     @PostMapping(consumes = "application/x-www-form-urlencoded")
     String change(@PathVariable String org, @RequestParam UUID attempt, @RequestParam(required = false) UUID groupId,
-            @RequestParam(defaultValue = "") String label, @RequestParam(defaultValue = "") String memberIds,
+            @RequestParam(required = false) Long revision, @RequestParam(defaultValue = "") String label, @RequestParam(defaultValue = "") String memberIds,
             @RequestParam String action, @AuthenticationPrincipal SottoIdentity actor, Model model,
             HttpServletResponse response) {
         var operation = switch (action) {
@@ -47,24 +47,36 @@ class ReviewerGroupController {
         };
         var draft = new ReviewerGroups.Draft(label, memberIds);
         try {
-            var preview = groups.change(actor, org, attempt, groupId, operation, draft);
+            var preview = groups.change(actor, org, attempt, groupId, revision, operation, draft);
             if (preview != null) {
                 model.addAttribute("preview", preview);
-                return form(org, groups.page(actor, org, groupId), draft, model);
+                return draftForm(org, groups.page(actor, org, groupId), draft, attempt, revision, model);
             }
+        } catch (ReviewerGroups.StaleRevision stale) {
+            response.setStatus(409);
+            model.addAttribute("problem", "This reviewer group changed while you were editing it. Review the current group before trying again.");
+            return form(org, groups.page(actor, org, groupId), null, model);
         } catch (DuplicateKeyException duplicate) {
             response.setStatus(409);
             model.addAttribute("problem", "A reviewer group already uses that name.");
-            return form(org, groups.page(actor, org, groupId), draft, model);
+            return draftForm(org, groups.page(actor, org, groupId), draft, attempt, revision, model);
         } catch (ReviewerGroups.Invalid invalid) {
             if (invalid.status == 404) throw invalid;
             response.setStatus(invalid.status);
             model.addAttribute("problem", invalid.getMessage());
-            return form(org, groups.page(actor, org, groupId), draft, model);
+            return draftForm(org, groups.page(actor, org, groupId), draft, attempt, revision, model);
         }
         response.setStatus(303);
         response.setHeader("Location", GROUPS.replace("{org}", org));
         return null;
+    }
+
+    private static String draftForm(String org, ReviewerGroups.Page page, ReviewerGroups.Draft draft,
+            UUID attempt, Long revision, Model model) {
+        String view = form(org, page, draft, model);
+        model.addAttribute("attempt", attempt);
+        model.addAttribute("revision", revision);
+        return view;
     }
 
     private static String form(String org, ReviewerGroups.Page page, ReviewerGroups.Draft draft, Model model) {
@@ -73,6 +85,7 @@ class ReviewerGroupController {
         model.addAttribute("groups", page.groups());
         model.addAttribute("attempt", page.attempt());
         model.addAttribute("selected", selected);
+        model.addAttribute("revision", selected == null ? null : selected.revision());
         model.addAttribute("label", draft != null ? draft.label() : selected == null ? "" : selected.group().label());
         model.addAttribute("memberIds", draft != null ? draft.memberIds() : selected == null ? "" : String.join("\n", selected.members()));
         return "reviewer-groups";

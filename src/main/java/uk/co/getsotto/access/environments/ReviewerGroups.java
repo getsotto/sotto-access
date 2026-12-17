@@ -18,7 +18,9 @@ import uk.co.getsotto.access.sotto.ConnectionApi.Role;
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class ReviewerGroups {
     record Group(UUID id, String label, int size) {}
-    record Detail(Group group, List<String> members, long policyVersions, long publishedPolicies) {}
+    record Detail(Group group, List<String> members, long policyVersions, long publishedPolicies, long revision) {}
+    private record LockedGroup(String label, long revision) {}
+    static final class StaleRevision extends RuntimeException {}
     record Page(UUID attempt, List<Group> groups, Detail selected) {}
     record Draft(String label, String memberIds) {}
     record Preview(int members, long publishedPolicies) {}
@@ -51,7 +53,7 @@ class ReviewerGroups {
         });
     }
 
-    Preview change(SottoIdentity actor, String org, UUID attempt, UUID id, Action action, Draft draft) {
+    Preview change(SottoIdentity actor, String org, UUID attempt, UUID id, Long revision, Action action, Draft draft) {
         Member owner = owner(actor, org);
         if (!owner.activeAttempt().equals(attempt)) throw new Invalid(409, "The connection changed. Reload the page and try again.");
         String label = draft.label().strip();
@@ -59,6 +61,9 @@ class ReviewerGroups {
         return transaction.execute(tx -> {
             connections.lockActive(owner);
             Detail existing = id == null ? null : detail(owner, id);
+            if (existing != null && (revision == null || revision != existing.revision())) {
+                throw new StaleRevision();
+            }
             if (action == Action.PREVIEW) return new Preview(members.size(), existing == null ? 0 : existing.publishedPolicies());
             if (action == Action.DELETE) {
                 if (existing == null) throw new Invalid(400, "Choose a reviewer group to delete.");
@@ -72,7 +77,7 @@ class ReviewerGroups {
                 db.update("INSERT INTO reviewer_groups (issuer, org_id, group_id, label) VALUES (?, ?, ?, ?)",
                         owner.issuer(), org, group, label);
             } else {
-                db.update("UPDATE reviewer_groups SET label = ? WHERE (issuer, org_id, group_id) = (?, ?, ?)",
+                db.update("UPDATE reviewer_groups SET label = ?, revision = revision + 1 WHERE (issuer, org_id, group_id) = (?, ?, ?)",
                         label, owner.issuer(), org, group);
                 db.update("DELETE FROM reviewer_group_members WHERE (issuer, org_id, group_id) = (?, ?, ?)",
                         owner.issuer(), org, group);
@@ -127,14 +132,19 @@ class ReviewerGroups {
     }
 
     static String lockLabel(JdbcTemplate db, Member member, UUID id) {
+        var group = lockGroup(db, member, id);
+        return group == null ? null : group.label();
+    }
+
+    private static LockedGroup lockGroup(JdbcTemplate db, Member member, UUID id) {
         return db.query("""
-                SELECT label FROM reviewer_groups WHERE (issuer, org_id, group_id) = (?, ?, ?) FOR UPDATE
-                """, rs -> rs.next() ? rs.getString(1) : null, member.issuer(), member.org(), id);
+                SELECT label, revision FROM reviewer_groups WHERE (issuer, org_id, group_id) = (?, ?, ?) FOR UPDATE
+                """, rs -> rs.next() ? new LockedGroup(rs.getString(1), rs.getLong(2)) : null, member.issuer(), member.org(), id);
     }
 
     private Detail detail(Member member, UUID id) {
-        String label = lockLabel(db, member, id);
-        if (label == null) throw new Invalid(404, "This reviewer group is unavailable.");
+        var group = lockGroup(db, member, id);
+        if (group == null) throw new Invalid(404, "This reviewer group is unavailable.");
         var members = db.queryForList("""
                 SELECT user_id FROM reviewer_group_members WHERE (issuer, org_id, group_id) = (?, ?, ?) ORDER BY user_id
                 """, String.class, member.issuer(), member.org(), id);
@@ -147,7 +157,7 @@ class ReviewerGroups {
                 WHERE p.issuer = ? AND p.org_id = ? AND reviewer_group_id = ?
                 """, rs -> {
                     rs.next();
-                    return new Detail(new Group(id, label, members.size()), members, rs.getLong(1), rs.getLong(2));
+                    return new Detail(new Group(id, group.label(), members.size()), members, rs.getLong(1), rs.getLong(2), group.revision());
                 }, member.issuer(), member.org(), id);
     }
 }
