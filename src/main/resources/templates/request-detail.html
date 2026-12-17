@@ -29,6 +29,7 @@
         <dt>Submitted</dt><dd><time th:datetime="${detail.history[0].at}"
             th:text="${#temporals.format(detail.history[0].at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></dd>
         <dt>Requested by</dt><dd class="requester" th:text="${detail.request.requester}"></dd>
+        <dt>Sotto environment ID</dt><dd class="environment-id" th:text="${detail.environmentId}"></dd>
         <th:block th:if="${detail.request.reason != null}">
             <dt>Reason for requesting access</dt><dd class="reason" th:text="${detail.request.reason}"></dd>
         </th:block>
