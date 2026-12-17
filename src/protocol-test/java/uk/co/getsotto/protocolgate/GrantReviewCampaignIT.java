@@ -80,6 +80,7 @@ class GrantReviewCampaignIT {
                         form + "&reviewer=" + encode(owner.identity().userId())).statusCode()).isEqualTo(303);
                 assertThat(postForm(web, URI.create(page + "/decisions"), form + "&decision=REMOVE&reason=No+longer+needed")
                         .statusCode()).isEqualTo(303);
+                assertThat(request(web, page, null).body()).doesNotContain("reviewer-" + grant, "decision-" + grant);
                 String ownerGrant = db.queryForObject("""
                         SELECT grant_id FROM grant_review_grants WHERE campaign_id = ? AND subject_id = ?
                         """, String.class, campaign, owner.identity().userId());

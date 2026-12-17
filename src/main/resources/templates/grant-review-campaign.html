@@ -38,16 +38,17 @@
         <h2>Grants</h2>
         <p th:if="${view.grants.isEmpty()}">No grants are available to review.</p>
         <ul th:unless="${view.grants.isEmpty()}">
-            <li th:each="grant : ${view.grants}">
+            <li th:each="grant : ${view.grants}"
+                th:with="open=${grant.decision == null or grant.decision.name() == 'INVESTIGATE'}">
                 <p><strong th:text="${grant.subjectId}"></strong> · <span th:text="${grant.environmentId}"></span></p>
                 <p th:if="${grant.decision != null}" th:text="${grant.decision}"></p>
-                <form th:if="${owner and inReview}" method="post" th:action="${campaignPath + '/assignments'}">
+                <form th:if="${owner and inReview and open}" method="post" th:action="${campaignPath + '/assignments'}">
                     <input type="hidden" name="grantId" th:value="${grant.grantId}">
                     <label th:for="|reviewer-${grant.grantId}|">Reviewer ID</label>
                     <input th:id="|reviewer-${grant.grantId}|" name="reviewer" required maxlength="128" th:value="${grant.assignedTo}">
                     <button type="submit">Assign</button>
                 </form>
-                <form th:if="${inReview and actor == grant.assignedTo and actor != grant.subjectId}" method="post"
+                <form th:if="${inReview and open and actor == grant.assignedTo and actor != grant.subjectId}" method="post"
                       th:action="${campaignPath + '/decisions'}">
                     <input type="hidden" name="grantId" th:value="${grant.grantId}">
                     <label th:for="|decision-${grant.grantId}|">Recommendation</label>
