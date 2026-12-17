@@ -72,6 +72,16 @@ final class LoginBoundary extends OncePerRequestFilter {
             return;
         }
         String target = path;
+        if (path.endsWith("/reviewer-groups")) {
+            String[] groupIds = request.getParameterValues("groupId");
+            if (groupIds != null) {
+                if (groupIds.length != 1 || !groupIds[0].matches(REQUEST_ID)) {
+                    response.sendError(400);
+                    return;
+                }
+                target += "?groupId=" + groupIds[0];
+            }
+        }
         String listPage = requestHistory
                 ? LIST_PAGES.stream().filter(name -> request.getParameterValues(name) != null).findFirst().orElse(null)
                 : null;

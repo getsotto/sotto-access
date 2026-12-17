@@ -14,7 +14,7 @@
     <section>
         <h2>Current policy</h2>
         <p>Required approvals: <span th:text="${currentThreshold}"></span></p>
-        <p th:if="${currentReviewerGroup}">Reviewer group <span th:text="${currentReviewerGroup}"></span></p>
+        <p th:if="${currentReviewerGroup != null}">Reviewer group <span th:text="${currentReviewerGroup}"></span></p>
         <p th:if="${currentInstructions == null and currentReviewerGroup == null and currentThreshold == 1}">Built-in policy</p>
         <pre th:if="${currentInstructions != null}" th:text="${currentInstructions}"></pre>
     </section>
@@ -60,7 +60,7 @@
             <li th:each="entry : ${history}">
                 <p th:text="|Version ${entry.version} · ${entry.effectiveAt} · ${entry.author}|"></p>
                 <p>Required approvals: <span th:text="${entry.threshold}"></span></p>
-                <p th:if="${entry.reviewerGroupLabel}">Reviewer group <span th:text="${entry.reviewerGroupLabel}"></span></p>
+                <p th:if="${entry.reviewerGroupLabel != null}">Reviewer group <span th:text="${entry.reviewerGroupLabel}"></span></p>
                 <p th:if="${entry.instructions == null and entry.reviewerGroupId == null and entry.threshold == 1}">Reset to built-in policy</p>
                 <pre th:if="${entry.instructions != null}" th:text="${entry.instructions}"></pre>
             </li>
