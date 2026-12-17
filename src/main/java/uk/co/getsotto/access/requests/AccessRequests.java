@@ -130,7 +130,11 @@ class AccessRequests {
     record OwnPage(List<OwnEntry> entries, boolean hasNext) {}
     record Outstanding(long pending, long awaitingGrant) {}
     record Activity(UUID request, String label, String state, Instant at) {}
-    record Dashboard(Outstanding own, Outstanding review, List<Activity> activity, boolean reviewPaused) {}
+    record Dashboard(Outstanding own, Outstanding review, List<Activity> activity, boolean reviewPaused, boolean canScheduleGrantReviews) {
+        Dashboard(Outstanding own, Outstanding review, List<Activity> activity, boolean reviewPaused) {
+            this(own, review, activity, reviewPaused, false);
+        }
+    }
     private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
     private record Retry(UUID key, String operation, byte[] payloadHash) {}
     private record Receipt(Open response, byte[] payloadHash) {}
@@ -686,10 +690,11 @@ class AccessRequests {
         requireEligibility(policy.readHistory());
         boolean reviewerRole = member.scope().role().isAdminOrOwner();
         boolean canReview = reviewerRole && policy.review();
+        boolean owner = member.scope().role() == ConnectionApi.Role.OWNER;
         return transaction.execute(tx -> {
             connections.lockActive(member);
             var own = outstanding(member, actor.userId(), OWN_REQUEST);
-            if (!canReview) return new Dashboard(own, null, List.of(), reviewerRole);
+            if (!canReview) return new Dashboard(own, null, List.of(), reviewerRole, owner);
 
             var review = outstanding(member, actor.userId(), OTHER_REQUEST);
             var activity = db.query("""
@@ -705,7 +710,7 @@ class AccessRequests {
                     """, (rs, i) -> new Activity(rs.getObject(1, UUID.class), rs.getString(2),
                             rs.getString(3), rs.getTimestamp(4).toInstant()),
                     member.issuer(), member.org(), member.activeAttempt(), actor.userId(), actor.userId());
-            return new Dashboard(own, review, activity, false);
+            return new Dashboard(own, review, activity, false, owner);
         });
     }
 

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Grant review campaign · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main th:with="campaignPath=@{/orgs/{org}/grant-reviews/{campaign}(org=${org},campaign=${campaign})}">
+    <h1>Grant review campaign</h1>
+    <p th:if="${owner}"><a th:href="@{/orgs/{org}/grant-reviews(org=${org})}">Periodic grant reviews</a></p>
+    <section th:if="${awaitingAuthorisation}">
+        <h2>Waiting for owner authorisation</h2>
+        <p>Authorise each environment in Sotto, then submit all the authorisations together. Incomplete inventory is discarded.</p>
+        <form method="get" class="publication" th:action="${campaignPath + '/authorise'}" target="_blank" rel="noopener">
+            <label for="environment">Environment ID</label>
+            <input id="environment" name="environment" type="text" required maxlength="128">
+            <button type="submit">Authorise in Sotto</button>
+        </form>
+        <form method="post" class="publication" th:action="${campaignPath + '/inventory'}" autocomplete="off">
+            <label for="authorisations">Environment IDs and Sotto authorisations</label>
+            <small id="authorisation-help">Enter one environment ID and its authorisation per line, separated by a space.</small>
+            <textarea id="authorisations" name="authorisations" required rows="4" maxlength="1800"
+                      autocomplete="off" spellcheck="false" aria-describedby="authorisation-help"></textarea>
+            <button type="submit">Collect inventory</button>
+        </form>
+    </section>
+    <section th:if="${view.evidence != null}">
+        <h2>Inventory evidence</h2>
+        <p th:text="|Collected from ${view.evidence.fetchStartedAt} to ${view.evidence.fetchFinishedAt}|"></p>
+        <p th:if="${owner and view.state == 'Completed'}">
+            <a th:href="${campaignPath + '/export'}">Download review evidence</a>
+        </p>
+        <ul><li th:each="scope : ${view.scopes}" th:text="${scope.environmentId}"></li></ul>
+    </section>
+    <section th:unless="${awaitingAuthorisation}" th:with="inReview=${view.state == 'InReview'}">
+        <h2>Grants</h2>
+        <p th:if="${view.grants.isEmpty()}">No grants are available to review.</p>
+        <ul th:unless="${view.grants.isEmpty()}">
+            <li th:each="grant : ${view.grants}"
+                th:with="open=${grant.decision == null or grant.decision.name() == 'INVESTIGATE'}">
+                <p><strong th:text="${grant.subjectId}"></strong> · <span th:text="${grant.environmentId}"></span></p>
+                <p th:if="${grant.decision != null}" th:text="${grant.decision}"></p>
+                <form th:if="${owner and inReview and open}" method="post" th:action="${campaignPath + '/assignments'}">
+                    <input type="hidden" name="grantId" th:value="${grant.grantId}">
+                    <label th:for="|reviewer-${grant.grantId}|">Reviewer ID</label>
+                    <input th:id="|reviewer-${grant.grantId}|" name="reviewer" required maxlength="128" th:value="${grant.assignedTo}">
+                    <button type="submit">Assign</button>
+                </form>
+                <form th:if="${inReview and open and actor == grant.assignedTo and actor != grant.subjectId}" method="post"
+                      th:action="${campaignPath + '/decisions'}">
+                    <input type="hidden" name="grantId" th:value="${grant.grantId}">
+                    <label th:for="|decision-${grant.grantId}|">Recommendation</label>
+                    <select th:id="|decision-${grant.grantId}|" name="decision">
+                        <option value="KEEP">Keep</option>
+                        <option value="INVESTIGATE">Investigate</option>
+                        <option value="REMOVE">Remove</option>
+                    </select>
+                    <label th:for="|reason-${grant.grantId}|">Reason</label>
+                    <textarea th:id="|reason-${grant.grantId}|" name="reason" required maxlength="2000"></textarea>
+                    <button type="submit">Record recommendation</button>
+                </form>
+            </li>
+        </ul>
+        <nav aria-label="Campaign pages" th:if="${page > 1 or view.hasMore}">
+            <a th:if="${page > 1}" th:href="|${campaignPath}?page=${page - 1}|">Previous page</a>
+            <a th:if="${view.hasMore}" th:href="|${campaignPath}?page=${page + 1}|">Next page</a>
+        </nav>
+        <form th:if="${owner and inReview}" method="post" th:action="${campaignPath + '/complete'}">
+            <button type="submit">Complete campaign</button>
+        </form>
+        <details th:if="${owner and inReview}">
+            <summary>Restart with fresh evidence</summary>
+            <p>Restarting discards this campaign’s collected inventory, assignments and decisions. Pending removal follow-up is kept.</p>
+            <form method="post" th:action="${campaignPath + '/restart'}">
+                <button type="submit">Discard evidence and restart</button>
+            </form>
+        </details>
+    </section>
+    <section th:if="${!removals.isEmpty()}">
+        <h2>Removals awaiting Sotto confirmation</h2>
+        <p>Remove access in Sotto. Access checks for removal automatically. You can also check now.</p>
+        <ul>
+            <li th:each="removal : ${removals}">
+                <span th:text="|${removal.subject} · ${removal.environment} · grant generation ${removal.generation}|"></span>
+                <form method="post" th:action="${campaignPath + '/confirm-removal'}">
+                    <input type="hidden" name="grantId" th:value="${removal.grantId}">
+                    <button type="submit">Check removal in Sotto</button>
+                </form>
+            </li>
+        </ul>
+    </section>
+</main>
+</body>
+</html>

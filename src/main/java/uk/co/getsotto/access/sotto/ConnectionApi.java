@@ -113,6 +113,69 @@ public class ConnectionApi {
         };
     }
 
+    public record InventoryGrant(String recipient, long generation, long revision) {}
+    public record InventoryPage(UUID snapshot, List<InventoryGrant> grants, String next) {}
+
+    public InventoryPage inventoryPage(String org, String token, String environment, UUID campaign, String owner,
+            String authorisation, UUID snapshot, String after) throws SottoClient.Failure {
+        if (!identifier(environment) || !identifier(owner) || authorisation == null
+                || !authorisation.matches("[A-Za-z0-9_-]{43}")
+                || (snapshot == null) != (after == null)
+                || after != null && !after.matches("[A-Za-z0-9_-]{43}")) {
+            throw new IllegalArgumentException("Invalid grant inventory request");
+        }
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        String route = "environments/" + environment + "/grant-inventory?limit=100&campaign_id=" + campaign
+                + "&expected_owner_id=" + owner;
+        if (snapshot != null) route += "&snapshot=" + snapshot + "&after=" + after;
+        var data = client.inventoryGet(credential, route, authorisation);
+        UUID current = uuid(data, "snapshot");
+        if (snapshot != null && !snapshot.equals(current)) throw invalid();
+        var items = data.path("items");
+        if (!items.isArray() || items.size() > 100) throw invalid();
+        var grants = new java.util.ArrayList<InventoryGrant>();
+        for (var item : items) {
+            var recipient = item.path("recipient_id");
+            var generation = item.path("grant_generation");
+            var revision = item.path("grant_revision");
+            if (!environment.equals(item.path("environment_id").asString("")) || !recipient.isString()
+                    || !identifier(recipient.asString()) || !generation.isIntegralNumber() || generation.asLong(-1) < 1
+                    || !revision.isIntegralNumber() || revision.asLong(-1) < 1) throw invalid();
+            grants.add(new InventoryGrant(recipient.asString(), generation.asLong(), revision.asLong()));
+        }
+        var next = data.path("next");
+        if (!next.isNull() && (!next.isString() || !next.asString().matches("[A-Za-z0-9_-]{43}") || grants.isEmpty())) {
+            throw invalid();
+        }
+        return new InventoryPage(current, List.copyOf(grants), next.isNull() ? null : next.asString());
+    }
+
+    public record InventoryObservation(boolean present, Long generation, Long revision) {}
+
+    public InventoryObservation grantInventoryObservation(String org, String token, String environment,
+            String user) throws SottoClient.Failure {
+        if (!identifier(environment) || !identifier(user)) throw new IllegalArgumentException("Invalid grant target");
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        var data = client.scopedGet(credential, "environments/" + environment + "/members/" + user
+                + "/grant-inventory-observation", JsonNode.class);
+        var generation = data.path("grant_generation");
+        var revision = data.path("grant_revision");
+        return switch (data.path("status").asString("")) {
+            case "present" -> {
+                if (!generation.isIntegralNumber() || !generation.canConvertToLong() || generation.asLong(-1) < 1
+                        || !revision.isIntegralNumber() || !revision.canConvertToLong() || revision.asLong(-1) < 1) {
+                    throw invalid();
+                }
+                yield new InventoryObservation(true, generation.asLong(), revision.asLong());
+            }
+            case "absent" -> {
+                if (!generation.isNull() || !revision.isNull()) throw invalid();
+                yield new InventoryObservation(false, null, null);
+            }
+            default -> throw invalid();
+        };
+    }
+
     public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }
 
     public GrantStatus grantStatus(String org, String token, String environment, String user) throws SottoClient.Failure {

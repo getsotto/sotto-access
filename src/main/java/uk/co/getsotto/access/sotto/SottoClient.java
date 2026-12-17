@@ -62,6 +62,11 @@ public final class SottoClient {
         return exchange(request, type);
     }
 
+    JsonNode inventoryGet(OrganisationCredential credential, String route, String inventoryToken) throws Failure {
+        var request = scopedRequest(credential, route).header("X-Sotto-Inventory-Token", inventoryToken).GET().build();
+        return exchange(request, JsonNode.class);
+    }
+
     private HttpRequest.Builder scopedRequest(OrganisationCredential credential, String route) {
         return request(base.resolve(checkedRoute("orgs/" + credential.orgId + "/" + checkedRoute(route))))
                 .header("Authorization", "Bearer " + credential.token);

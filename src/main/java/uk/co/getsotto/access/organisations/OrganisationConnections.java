@@ -246,6 +246,22 @@ public class OrganisationConnections {
         });
     }
 
+    public ConnectionApi.InventoryPage inventoryPage(Member owner, String environment, UUID campaign, String actor,
+            String authorisation, UUID snapshot, String after) {
+        return withActive(owner.org(), (attempt, token) -> {
+            if (!attempt.equals(owner.activeAttempt())) throw new MetadataUnavailable();
+            return sotto.inventoryPage(owner.org(), token, environment, campaign, actor, authorisation, snapshot, after);
+        });
+    }
+
+    public ConnectionApi.InventoryObservation grantInventoryObservation(String org, UUID expectedAttempt,
+            String environment, String user) {
+        return withActive(org, (attempt, token) -> {
+            if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();
+            return sotto.grantInventoryObservation(org, token, environment, user);
+        });
+    }
+
     public boolean temporarySupported(String org, UUID expectedAttempt, String environment, String requester) {
         return withActive(org, (attempt, token) -> {
             if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();

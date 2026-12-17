@@ -75,6 +75,35 @@ class SottoClientTest {
     }
 
     @Test
+    void grantInventoryObservationRequiresAnExplicitWellFormedVerdict() throws Exception {
+        var api = new ConnectionApi(client);
+        respond(200, """
+                {"status":"present","grant_generation":42,"grant_revision":7}
+                """, null);
+        assertThat(api.grantInventoryObservation("team-1", "sac_test", "dev", "alice"))
+                .isEqualTo(new ConnectionApi.InventoryObservation(true, 42L, 7L));
+
+        respond(200, """
+                {"status":"absent","grant_generation":null,"grant_revision":null}
+                """, null);
+        assertThat(api.grantInventoryObservation("team-1", "sac_test", "dev", "alice"))
+                .isEqualTo(new ConnectionApi.InventoryObservation(false, null, null));
+
+        respond(200, """
+                {"status":"absent","grant_generation":null}
+                """, null);
+        assertThatThrownBy(() -> api.grantInventoryObservation("team-1", "sac_test", "dev", "alice"))
+                .isInstanceOf(SottoClient.Failure.class);
+
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(3)).sendAsync(requests.capture(), any());
+        var request = requests.getValue();
+        assertThat(request.method()).isEqualTo("GET");
+        assertThat(request.uri().getPath()).endsWith("/environments/dev/members/alice/grant-inventory-observation");
+        assertThat(request.headers().firstValue("Authorization")).contains("Bearer sac_test");
+    }
+
+    @Test
     void reviewerThresholdPreservesTheCandidateRestrictionInTheScopedPost() throws Exception {
         var api = new ConnectionApi(client);
         respond(200, "{\"status\":\"sufficient\"}", null);

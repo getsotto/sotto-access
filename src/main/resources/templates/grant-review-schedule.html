@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Periodic grant reviews · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Periodic grant reviews</h1>
+    <a th:href="@{/orgs/{org}/dashboard(org=${org})}">Organisation dashboard</a>
+    <p>Each scheduled campaign waits for owner authorisation before grant inventory can be collected.</p>
+    <p role="alert" th:if="${problem}" th:text="${problem}"></p>
+    <form method="post" class="publication" th:action="@{/orgs/{org}/grant-reviews(org=${org})}">
+        <input type="hidden" name="attempt" th:value="${page.attempt}">
+        <label for="intervalDays">Review interval in days</label>
+        <input id="intervalDays" name="intervalDays" type="number" min="1" max="365" required
+               th:value="${page.schedule == null ? 90 : page.schedule.intervalDays}">
+        <label><input type="checkbox" name="enabled" value="true"
+                      th:checked="${page.schedule != null and page.schedule.nextDueAt != null}"> Enable schedule</label>
+        <button type="submit">Save schedule</button>
+    </form>
+    <p th:if="${page.schedule != null and page.schedule.nextDueAt != null}">
+        Next campaign due <time th:datetime="${page.schedule.nextDueAt}"
+                                th:text="${#temporals.format(page.schedule.nextDueAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+    </p>
+    <section>
+        <h2>Campaigns</h2>
+        <p th:if="${page.campaigns.isEmpty()}"
+           th:text="${page.number == 1 ? 'No campaigns have been scheduled yet.' : 'No campaigns on this page.'}"></p>
+        <ul th:unless="${page.campaigns.isEmpty()}">
+            <li th:each="campaign : ${page.campaigns}">
+                <a th:href="@{/orgs/{org}/grant-reviews/{campaign}(org=${org},campaign=${campaign.id})}">Open campaign</a>
+                · <span th:switch="${campaign.state}">
+                    <span th:case="'WaitingOwnerAuthorisation'">Waiting for owner authorisation</span>
+                    <span th:case="'InReview'">In review</span>
+                    <span th:case="'Completed'">Completed</span>
+                    <span th:case="*">Evidence expired</span>
+                </span> · Scheduled for <time th:datetime="${campaign.scheduledFor}"
+                                    th:text="${#temporals.format(campaign.scheduledFor, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+            </li>
+        </ul>
+        <nav aria-label="Campaign pages" th:if="${page.number > 1 or page.hasOlder}">
+            <a th:if="${page.number > 1}"
+               th:href="@{/orgs/{org}/grant-reviews(org=${org},page=${page.number - 1})}">Newer campaigns</a>
+            <a th:if="${page.hasOlder}"
+               th:href="@{/orgs/{org}/grant-reviews(org=${org},page=${page.number + 1L})}">Older campaigns</a>
+        </nav>
+    </section>
+</main>
+</body>
+</html>
