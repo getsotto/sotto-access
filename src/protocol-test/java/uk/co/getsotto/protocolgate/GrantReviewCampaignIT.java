@@ -35,7 +35,7 @@ class GrantReviewCampaignIT {
             issuer.configure(org);
             issuer.awaitCloud(api);
 
-            try (var app = start(pg, keyring(temp), "sotto_access", true); var web = browser()) {
+            try (var app = start(pg, keyring(temp), "sotto_access", true); var web = browser(); var reviewerWeb = browser()) {
                 String handoff = handoff(api, owner, org, "enable");
                 String csrf = csrf(request(web, SETUP, null).body());
                 var setup = postForm(web, SETUP, "code=" + encode(handoff) + "&_csrf=" + encode(csrf));
@@ -69,8 +69,9 @@ class GrantReviewCampaignIT {
                         .isEqualTo(303);
                 var review = request(web, page, null);
                 assertThat(review.body()).contains(recipientId, "Inventory evidence").doesNotContain(token);
-                String grant = db.queryForObject("SELECT grant_id FROM grant_review_grants WHERE campaign_id = ?",
-                        String.class, campaign);
+                String grant = db.queryForObject("""
+                        SELECT grant_id FROM grant_review_grants WHERE campaign_id = ? AND subject_id = ?
+                        """, String.class, campaign, recipientId);
                 String form = "grantId=" + encode(grant) + "&_csrf=" + encode(csrf(review.body()));
                 assertThat(postForm(web, URI.create(page + "/assignments"), form + "&reviewer=" + encode(recipientId))
                         .statusCode()).isEqualTo(403);
@@ -78,6 +79,16 @@ class GrantReviewCampaignIT {
                         form + "&reviewer=" + encode(owner.identity().userId())).statusCode()).isEqualTo(303);
                 assertThat(postForm(web, URI.create(page + "/decisions"), form + "&decision=KEEP&reason=Still+needed")
                         .statusCode()).isEqualTo(303);
+                String ownerGrant = db.queryForObject("""
+                        SELECT grant_id FROM grant_review_grants WHERE campaign_id = ? AND subject_id = ?
+                        """, String.class, campaign, owner.identity().userId());
+                assertThat(postForm(web, URI.create(page + "/assignments"), "grantId=" + encode(ownerGrant)
+                        + "&reviewer=" + encode(recipientId) + "&_csrf=" + encode(csrf(review.body()))).statusCode())
+                        .isEqualTo(303);
+                var assignedReview = signInAt(reviewerWeb, recipient, page);
+                assertThat(postForm(reviewerWeb, URI.create(page + "/decisions"), "grantId=" + encode(ownerGrant)
+                        + "&decision=KEEP&reason=Still+needed&_csrf=" + encode(csrf(assignedReview.body()))).statusCode())
+                        .isEqualTo(303);
                 assertThat(postForm(web, URI.create(page + "/complete"), "_csrf=" + encode(csrf(review.body())))
                         .statusCode()).isEqualTo(303);
                 assertThat(db.queryForObject("SELECT state FROM grant_review_campaigns WHERE id = ?", String.class,
