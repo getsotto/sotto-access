@@ -75,6 +75,50 @@ class SottoClientTest {
     }
 
     @Test
+    void deadlineStatusLooksUpTheTrackedGrantWithinTheOrganisation() throws Exception {
+        respond(200, """
+                {"status":"removed","grant_generation":42}
+                """, null);
+        var status = new ConnectionApi(client).grantDeadlineStatus("team-1", "sac_test", "dev", "alice", 42L);
+        assertThat(status).isEqualTo(new ConnectionApi.DeadlineObservation(ConnectionApi.DeadlineStatus.REMOVED, 42L));
+        var request = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http).sendAsync(request.capture(), any());
+        assertThat(request.getValue().uri().getPath())
+                .isEqualTo("/integrations/access/v1/orgs/team-1/environments/dev/members/alice/grant-deadline-status");
+        assertThat(request.getValue().uri().getQuery()).isEqualTo("include_deadline=true&grant_generation=42&include_revision=true");
+        assertThat(request.getValue().headers().firstValue("Authorization")).contains("Bearer sac_test");
+    }
+
+    @Test
+    void deadlineSupportRequiresTheFieldAndAcceptsAnExplicitNull() throws Exception {
+        respond(200, """
+                {"status":"unavailable","grant_generation":null,"deadline_at":null}
+                """, null);
+        var status = new ConnectionApi(client).grantDeadlineStatus("team-1", "sac_test", "dev", "alice", null);
+        assertThat(status.supported()).isTrue();
+        assertThat(status.deadlineAt()).isNull();
+    }
+
+    @Test
+    void deadlineStatusReadsTheExactInstant() throws Exception {
+        respond(200, """
+                {"status":"scheduled","grant_generation":42,"deadline_revision":0,"deadline_at":"2090-02-02T01:00:00.123456789+01:00"}
+                """, null);
+        var status = new ConnectionApi(client).grantDeadlineStatus("team-1", "sac_test", "dev", "alice", null);
+        assertThat(status.deadlineRevision()).isZero();
+        assertThat(status.deadlineAt()).isEqualTo(java.time.Instant.parse("2090-02-02T00:00:00.123456789Z"));
+    }
+
+    @Test
+    void deadlineStatusRejectsAReceiptForAReplacementGrant() throws Exception {
+        respond(200, """
+                {"status":"removed","grant_generation":43}
+                """, null);
+        assertThatThrownBy(() -> new ConnectionApi(client).grantDeadlineStatus("team-1", "sac_test", "dev", "alice", 42L))
+                .isInstanceOf(SottoClient.Failure.class);
+    }
+
+    @Test
     void scopedReadsKeepCredentialsOnTheRegisteredOrganisation() throws Exception {
         respond(404, "private body", "not_found");
         assertThatThrownBy(() -> client.scopedGet(credential, "members/alice", Outcome.class))

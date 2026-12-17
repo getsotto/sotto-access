@@ -102,14 +102,15 @@ class RequestNotifications {
                 SELECT count(*) FROM access_requests r
                 JOIN notification_preferences p USING (issuer, org_id)
                 JOIN LATERAL (
-                    SELECT recorded_at FROM request_history
+                    SELECT recorded_at, approved_end_at FROM request_history
                     WHERE request_id = r.id AND state = 'Approved' ORDER BY id DESC LIMIT 1
                 ) approval ON true
                 WHERE r.issuer = ? AND r.org_id = ? AND p.user_id = ? AND r.requester_id <> p.user_id
                   AND r.state = 'Approved' AND r.grant_absent_attempt = ? AND r.next_check_at > ?
                   AND approval.recorded_at <= ?
+                  AND (approval.approved_end_at IS NULL OR approval.approved_end_at > ?)
                 """, Long.class, member.issuer(), member.org(), actor.userId(), member.activeAttempt(),
-                Timestamp.from(now), Timestamp.from(now.minus(initialWait)));
+                Timestamp.from(now), Timestamp.from(now.minus(initialWait)), Timestamp.from(now));
         return count == 0 ? null : new GrantDigest(LocalDate.ofInstant(now, ZoneOffset.UTC), count);
     }
 
