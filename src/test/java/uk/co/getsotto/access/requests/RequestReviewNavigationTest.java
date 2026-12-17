@@ -131,9 +131,9 @@ class RequestReviewNavigationTest {
                 .thenReturn(new AccessRequests.OwnPage(List.of(fulfilled), false));
 
         var path = "/orgs/" + ORG + "/my-requests";
-        assertThat(page(path)).contains("<span>Pending</span>", "<span>Approved · awaiting grant in Sotto</span>",
+        assertThat(page(path)).contains("<span>Pending</span>", "<span>Approved · grant not yet confirmed in Sotto</span>",
                 "href=\"" + history + "\"");
-        assertThat(page(path + "/completed")).contains("<span>Fulfilled</span>").doesNotContain("awaiting grant in Sotto");
+        assertThat(page(path + "/completed")).contains("<span>Fulfilled</span>").doesNotContain("grant not yet confirmed in Sotto");
     }
 
     @ParameterizedTest
