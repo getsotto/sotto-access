@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
@@ -27,9 +28,30 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class NotificationControllerTest {
+    private static final String ORG = "test-org";
+    private static final String NOTIFICATIONS = "/orgs/" + ORG + "/notifications";
     private final SottoIdentity actor = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
     private final RequestNotifications notifications = mock(RequestNotifications.class);
     private final NotificationController controller = new NotificationController(notifications);
+    private MockMvc mvc;
+
+    @BeforeEach
+    void configureViews() {
+        var templates = new ClassLoaderTemplateResolver();
+        templates.setPrefix("templates/");
+        templates.setSuffix(".html");
+        var engine = new SpringTemplateEngine();
+        engine.setTemplateResolver(templates);
+        var views = new ThymeleafViewResolver();
+        views.setTemplateEngine(engine);
+        mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setViewResolvers(views)
+                .build();
+        views.setApplicationContext(mvc.getDispatcherServlet().getWebApplicationContext());
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(actor, null, List.of()));
+    }
 
     @AfterEach
     void clearIdentity() {
@@ -97,5 +119,45 @@ class NotificationControllerTest {
                 .when(notifications).setEnabled(actor, "org", false);
         assertThatThrownBy(() -> controller.preference("org", false, actor))
                 .isInstanceOf(DataAccessResourceFailureException.class);
+    }
+
+    @Test
+    void emptyNinthNotificationPageLinksDirectlyToTheFirstPage() throws Exception {
+        when(notifications.inbox(actor, ORG, 9))
+                .thenReturn(new RequestNotifications.Inbox(true, List.of(), false, null));
+
+        var html = page(9);
+
+        assertThat(html).containsSubsequence("No notifications on this page.",
+                "href=\"" + NOTIFICATIONS + "\">Go to first page</a>",
+                "href=\"" + NOTIFICATIONS + "?page=8\">Previous page</a>", "<span>Page 9</span>");
+    }
+
+    @Test
+    void emptySecondNotificationPageKeepsPreviousWithoutAddingAFirstPageLink() throws Exception {
+        when(notifications.inbox(actor, ORG, 2))
+                .thenReturn(new RequestNotifications.Inbox(true, List.of(), false, null));
+
+        var html = page(2);
+
+        assertThat(html).contains("href=\"" + NOTIFICATIONS + "?page=1\">Previous page</a>")
+                .doesNotContain("Go to first page");
+    }
+
+    @Test
+    void notificationPageWithEntriesDoesNotShowTheEmptyPageLink() throws Exception {
+        var request = UUID.randomUUID();
+        when(notifications.inbox(actor, ORG, 9)).thenReturn(new RequestNotifications.Inbox(true,
+                List.of(new RequestNotifications.Notice(request, "Approved", Instant.EPOCH)), false, null));
+
+        var html = page(9);
+
+        assertThat(html).contains("href=\"/requests/" + request + "\"")
+                .doesNotContain("No notifications on this page.", "Go to first page");
+    }
+
+    private String page(int page) throws Exception {
+        return mvc.perform(get(NOTIFICATIONS).param("page", Integer.toString(page)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     }
 }

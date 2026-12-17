@@ -30,7 +30,10 @@
             <p>Ask a Sotto environment key holder to grant access.</p>
             <a th:href="@{/orgs/{org}/reviews/awaiting-grant(org=${org})}">Open Awaiting grant</a>
         </section>
-        <p th:if="${inbox.enabled and inbox.notices.isEmpty() and inbox.grantDigest == null}">No notifications on this page.</p>
+        <p th:if="${inbox.enabled and inbox.notices.isEmpty() and inbox.grantDigest == null}">
+            No notifications on this page.
+            <a th:if="${page > 2}" th:href="${inboxPath}">Go to first page</a>
+        </p>
         <label th:unless="${inbox.notices.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
         <ul th:unless="${inbox.notices.isEmpty()}">
             <li th:each="notice : ${inbox.notices}">
