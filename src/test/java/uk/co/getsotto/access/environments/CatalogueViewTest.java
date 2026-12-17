@@ -158,6 +158,7 @@ class CatalogueViewTest {
         var recovered = mvc.perform(get(path)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(recovered).contains("<span>Page 2</span>", ">Staging (staging)</a>").doesNotContain("Retry this page");
+        assertThat(recovered).contains("<h2>Environments</h2>");
     }
 
     @Test
