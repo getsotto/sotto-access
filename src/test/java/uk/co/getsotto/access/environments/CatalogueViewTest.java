@@ -85,6 +85,30 @@ class CatalogueViewTest {
     }
 
     @Test
+    void reviewPolicyPreviewEscapesInstructionsAndKeepsEditTokens() throws Exception {
+        var attempt = java.util.UUID.randomUUID();
+        var editor = new EnvironmentCatalogue.PolicyEditor(attempt,
+                new EnvironmentCatalogue.PublishedLabel("Payments", 4), List.of());
+        var token = new EnvironmentCatalogue.PolicyToken(attempt, 4, 0);
+        String instructions = "<script>alert(1)</script>";
+        doReturn(new EnvironmentCatalogue.PolicyResult(editor, instructions, 200, null)).when(catalogue)
+                .reviewPolicy(owner, ORG, "payments", token, EnvironmentCatalogue.PolicyAction.PREVIEW, instructions);
+
+        var result = mvc.perform(post(CATALOGUE + "/payments/review-policy")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("attempt", attempt.toString()).param("publicationVersion", "4").param("version", "0")
+                        .param("action", "preview").param("instructions", instructions))
+                .andExpect(status().isOk()).andReturn();
+        String html = result.getResponse().getContentAsString();
+        assertThat(html).containsPattern(
+                "<section>\\s*<h2>Reviewer preview</h2>\\s*<pre>&lt;script&gt;alert\\(1\\)&lt;/script&gt;</pre>")
+                .doesNotContain(instructions);
+        assertThat(input(html, "attempt")).contains("value=\"" + attempt + "\"");
+        assertThat(input(html, "publicationVersion")).contains("value=\"4\"");
+        assertThat(input(html, "version")).contains("value=\"0\"");
+    }
+
+    @Test
     void publisherActionsIdentifyEnvironmentsWithTheSameLabel() throws Exception {
         var entries = List.of(new EnvironmentCatalogue.Environment("payments-live", "Payments"),
                 new EnvironmentCatalogue.Environment("payments-test", "Payments"));

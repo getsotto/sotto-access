@@ -17,23 +17,24 @@ import org.springframework.web.util.UriUtils;
 /** Keep navigation local to Access and bind the callback to its registered external URL. */
 final class LoginBoundary extends OncePerRequestFilter {
     static final String RETURN_PATH = LoginBoundary.class.getName() + ".returnPath";
-    private static final String REQUEST_PATH =
-            "/requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    private static final String REQUEST_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    private static final String REQUEST_PATH = "/requests/" + REQUEST_ID;
+    private static final String RENEWAL_PATH = "/renewals/" + REQUEST_ID;
     private static final String IDENTIFIER = "[A-Za-z0-9_-]{1,128}";
     private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
     private static final String PAGE_NUMBER = "0*([1-9][0-9]{0,9})";
     private static final String AWAITING_GRANT_PAGE = "awaitingGrantPage";
     private static final Pattern PAGE_VALUE = Pattern.compile(PAGE_NUMBER);
     private static final Pattern SEARCH_RETURN_PATH = Pattern.compile(
-            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + "(?:/(?:edit-label|unpublish))?)?)");
+            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + "(?:/(?:edit-label|review-policy|unpublish))?)?)");
     private static final Pattern CATALOGUE_SEARCH_RETURN = Pattern.compile(
             SEARCH_RETURN_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
     private static final Pattern AWAITING_GRANT_RETURN = Pattern.compile(REQUEST_PATH + "[?]" + AWAITING_GRANT_PAGE + "=" + PAGE_NUMBER);
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next)");
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
-            "(?:" + REQUEST_PATH + "|" + ORGANISATION
-                    + "(?:reviews(?:/awaiting-grant)?|my-requests(?:/completed)?|notifications|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label))?)?))"
+            "(?:" + REQUEST_PATH + "|" + RENEWAL_PATH + "|" + ORGANISATION
+                    + "(?:reviews(?:/awaiting-grant|/renewals)?|my-requests(?:/completed)?|notifications|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label|review-policy|renewals))?)?))"
                     + "(?:[?]page=" + PAGE_NUMBER + ")?");
     private final SottoRegistration registration;
 
