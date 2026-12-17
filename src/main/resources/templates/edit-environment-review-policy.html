@@ -13,6 +13,7 @@
     <p>Changes apply to new requests. Existing requests keep the policy in effect when they were submitted.</p>
     <section>
         <h2>Current policy</h2>
+        <p>Required approvals: <span th:text="${currentThreshold}"></span></p>
         <p th:if="${currentInstructions == null}">Built-in policy</p>
         <pre th:if="${currentInstructions != null}" th:text="${currentInstructions}"></pre>
     </section>
@@ -26,12 +27,18 @@
                   th:aria-invalid="${invalidInstructions ? 'true' : null}"
                   th:aria-describedby="${invalidInstructions ? 'policy-problem policy-help' : 'policy-help'}"></textarea>
         <small id="policy-help">Enter up to 1,000 characters. Reviewers see these instructions when deciding new requests.</small>
+        <label for="reviewerThreshold">Required approvals</label>
+        <input id="reviewerThreshold" name="reviewerThreshold" type="number" min="1" max="10" required th:value="${threshold}"
+               th:aria-invalid="${invalidThreshold ? 'true' : null}"
+               th:aria-describedby="${invalidThreshold ? 'policy-problem threshold-help' : 'threshold-help'}">
+        <small id="threshold-help">Enter a number from 1 to 10. Multiple approvals require a connection to Sotto Cloud.</small>
         <button type="submit" name="action" value="preview">Preview</button>
         <button type="submit" name="action" value="save">Save policy</button>
-        <button type="submit" name="action" value="reset" th:if="${currentInstructions != null}">Reset to built-in policy</button>
+        <button type="submit" name="action" value="reset" formnovalidate th:if="${currentInstructions != null or currentThreshold > 1}">Reset to built-in policy</button>
     </form>
     <section th:if="${preview}">
         <h2>Reviewer preview</h2>
+        <p>Required approvals: <span th:text="${threshold}"></span></p>
         <pre th:text="${instructions}"></pre>
     </section>
     <section>
@@ -40,6 +47,7 @@
         <ol th:unless="${history.isEmpty()}">
             <li th:each="entry : ${history}">
                 <p th:text="|Version ${entry.version} · ${entry.effectiveAt} · ${entry.author}|"></p>
+                <p>Required approvals: <span th:text="${entry.threshold}"></span></p>
                 <p th:if="${entry.instructions == null}">Reset to built-in policy</p>
                 <pre th:if="${entry.instructions != null}" th:text="${entry.instructions}"></pre>
             </li>

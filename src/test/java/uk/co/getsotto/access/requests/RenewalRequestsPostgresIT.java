@@ -1,6 +1,7 @@
 package uk.co.getsotto.access.requests;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.*;
 import static uk.co.getsotto.access.requests.AccessRequests.Action.*;
 import static uk.co.getsotto.access.sotto.ConnectionApi.DeadlineStatus.SCHEDULED;
 import static uk.co.getsotto.access.sotto.ConnectionApi.DeadlineStatus.UNAVAILABLE;
+import static uk.co.getsotto.access.sotto.ConnectionApi.ReviewerThreshold.*;
 import static uk.co.getsotto.access.sotto.ConnectionApi.Role.ADMIN;
 import static uk.co.getsotto.access.sotto.ConnectionApi.Role.MEMBER;
 
@@ -77,6 +79,87 @@ class RenewalRequestsPostgresIT {
         when(connections.requireMember("org", reviewer)).thenReturn(new Member(issuer, "org", attempt, admin));
         renewals = new RenewalRequests(db, tx, connections, issuer);
         observe(42L, 0L, CURRENT);
+    }
+
+    @Test
+    void retriesAnExistingVoteAfterAnOutageAndRechecksAllMatchingVoters() {
+        var second = additionalReviewer("second");
+        UUID id = submitWithTwoReviewers();
+        var candidates = List.of("reviewer", "second");
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 2, candidates))
+                .thenReturn(TEMPORARILY_UNKNOWN, INSUFFICIENT, SUFFICIENT);
+
+        assertThat(renewals.act(reviewer, id, APPROVE, EXTENDED)).isTrue();
+        assertThatThrownBy(() -> renewals.act(second, id, APPROVE, EXTENDED.plusNanos(999)))
+                .isInstanceOf(RenewalRequests.ApprovalCheckUnavailable.class);
+        assertThat(renewals.detail(requester, id).votes()).hasSize(2);
+
+        assertThat(renewals.act(second, id, APPROVE, EXTENDED.plusSeconds(60))).isTrue();
+        assertThat(renewals.detail(requester, id).state()).isEqualTo("Pending");
+        assertThat(renewals.act(reviewer, id, APPROVE, EXTENDED)).isTrue();
+        var detail = renewals.detail(requester, id);
+        assertThat(detail.state()).isEqualTo("Approved");
+        assertThat(detail.approvedEnd()).isEqualTo(EXTENDED);
+        assertThat(detail.votes()).extracting(RenewalRequests.Vote::end).containsExactly(EXTENDED, EXTENDED);
+    }
+
+    @Test
+    void differentDeadlinesStayPendingAndOneDeclinePreservesVotes() {
+        var second = additionalReviewer("second");
+        UUID id = submitWithTwoReviewers();
+
+        assertThat(renewals.act(reviewer, id, APPROVE, EXTENDED)).isTrue();
+        assertThat(renewals.act(second, id, APPROVE, EXTENDED.plusSeconds(60))).isTrue();
+        verify(connections, never()).reviewerThreshold(anyString(), any(), anyString(), anyString(), anyInt(), anyList());
+        assertThat(renewals.detail(requester, id).state()).isEqualTo("Pending");
+
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, List.of("reviewer")))
+                .thenReturn(INSUFFICIENT, SUFFICIENT);
+        assertThatThrownBy(() -> renewals.act(reviewer, id, DECLINE, null))
+                .isInstanceOf(AccessRequests.EligibilityDenied.class);
+        assertThat(renewals.act(reviewer, id, DECLINE, null)).isTrue();
+        var detail = renewals.detail(requester, id);
+        assertThat(detail.state()).isEqualTo("Declined");
+        assertThat(detail.votes()).extracting(RenewalRequests.Vote::end)
+                .containsExactly(EXTENDED, EXTENDED.plusSeconds(60));
+    }
+
+    @Test
+    void fullVoteSetRejectsNewVotersAndAllowsExistingVotersToRetry() {
+        var newcomer = additionalReviewer("newcomer");
+        UUID id = submitWithTwoReviewers();
+        db.update("""
+                INSERT INTO renewal_reviewer_votes (renewal_id, reviewer_id, approved_at, approved_end_at)
+                SELECT ?, CASE WHEN n = 1 THEN 'reviewer' ELSE 'reviewer-' || n END, now(), ?::timestamptz
+                FROM generate_series(1, 50) n
+                """, id, EXTENDED.toString());
+        when(connections.reviewerThreshold(eq("org"), eq(attempt), eq("dev"), eq("requester"), eq(2), anyList()))
+                .thenAnswer(call -> {
+                    assertThat(call.<List<String>>getArgument(5)).hasSize(50);
+                    return SUFFICIENT;
+                });
+
+        assertThatThrownBy(() -> renewals.act(newcomer, id, APPROVE, EXTENDED))
+                .isInstanceOf(RenewalRequests.Invalid.class).hasMessageContaining("vote limit");
+        assertThat(renewals.detail(requester, id).voteLimitReached()).isTrue();
+        assertThat(renewals.act(reviewer, id, APPROVE, EXTENDED)).isTrue();
+        assertThat(renewals.detail(requester, id).state()).isEqualTo("Approved");
+    }
+
+    private UUID submitWithTwoReviewers() {
+        db.update("""
+                INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id, reviewer_threshold)
+                VALUES (?, 'org', 'dev', 1, 'reviewer', 2)
+                """, issuer);
+        return renewals.submit(requester, "org", "dev", EXTENDED);
+    }
+
+    private SottoIdentity additionalReviewer(String id) {
+        var actor = new SottoIdentity(issuer, id);
+        var admin = mock(Membership.class);
+        when(admin.role()).thenReturn(ADMIN);
+        when(connections.requireMember("org", actor)).thenReturn(new Member(issuer, "org", attempt, admin));
+        return actor;
     }
 
     @Test

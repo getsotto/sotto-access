@@ -58,13 +58,14 @@ class CatalogueController {
     String reviewPolicy(@PathVariable String org, @PathVariable String environment,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "") String q,
             @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
-        return policyForm(org, environment, page, q, actor, null, null, "", model, response);
+        return policyForm(org, environment, page, q, actor, null, null, "", "1", model, response);
     }
 
     @PostMapping(path = REVIEW_POLICY, consumes = "application/x-www-form-urlencoded")
     String updateReviewPolicy(@PathVariable String org, @PathVariable String environment,
             @RequestParam UUID attempt, @RequestParam long publicationVersion, @RequestParam long version,
             @RequestParam(defaultValue = "") String instructions, @RequestParam String action,
+            @RequestParam(required = false) String reviewerThreshold,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "") String q,
             @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
         EnvironmentCatalogue.PolicyAction operation;
@@ -74,18 +75,18 @@ class CatalogueController {
             return error(response, model, POLICY_HEADING, 400, "Choose a valid review policy action.");
         }
         var token = new EnvironmentCatalogue.PolicyToken(attempt, publicationVersion, version);
-        return policyForm(org, environment, page, q, actor, token, operation, instructions, model, response);
+        return policyForm(org, environment, page, q, actor, token, operation, instructions, reviewerThreshold == null ? "1" : reviewerThreshold, model, response);
     }
 
     private String policyForm(String org, String environment, int page, String query, SottoIdentity actor,
-            EnvironmentCatalogue.PolicyToken token, EnvironmentCatalogue.PolicyAction action, String instructions,
+            EnvironmentCatalogue.PolicyToken token, EnvironmentCatalogue.PolicyAction action, String instructions, String threshold,
             Model model, HttpServletResponse response) throws Failure {
         EnvironmentCatalogue.validatePage(page);
         var navigation = CatalogueNavigation.from(page, query);
         var editorPath = navigation.path(CATALOGUE + REVIEW_POLICY, org, environment);
         EnvironmentCatalogue.PolicyResult result;
         try {
-            result = catalogue.reviewPolicy(actor, org, environment, token, action, instructions);
+            result = catalogue.reviewPolicy(actor, org, environment, token, action, instructions, threshold);
         } catch (EnvironmentCatalogue.Missing missing) {
             model.addAttribute("returnPath", navigation.path(CATALOGUE, org));
             model.addAttribute("returnLabel", "Return to catalogue");
@@ -104,10 +105,13 @@ class CatalogueController {
         model.addAttribute("publicationVersion", editor.publication().version());
         model.addAttribute("version", editor.version());
         model.addAttribute("currentInstructions", editor.instructions());
+        model.addAttribute("currentThreshold", editor.threshold());
+        model.addAttribute("threshold", result.threshold());
+        model.addAttribute("invalidThreshold", result.invalidThreshold());
         model.addAttribute("history", editor.history());
         model.addAttribute("instructions", result.draft());
         model.addAttribute("problem", result.problem());
-        model.addAttribute("invalidInstructions", result.status() == 400);
+        model.addAttribute("invalidInstructions", result.status() == 400 && !result.invalidThreshold());
         model.addAttribute("preview", action == EnvironmentCatalogue.PolicyAction.PREVIEW && result.status() == 200);
         return "edit-environment-review-policy";
     }

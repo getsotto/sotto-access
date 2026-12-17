@@ -75,6 +75,65 @@ class SottoClientTest {
     }
 
     @Test
+    void reviewerThresholdPreservesTheCandidateRestrictionInTheScopedPost() throws Exception {
+        var api = new ConnectionApi(client);
+        respond(200, "{\"status\":\"sufficient\"}", null);
+        assertThat(api.reviewerThreshold("team-1", "sac_test", "dev", "alice", 2, null))
+                .isEqualTo(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        respond(200, "{\"status\":\"insufficient\"}", null);
+        assertThat(api.reviewerThreshold("team-1", "sac_test", "dev", "alice", 2, List.of()))
+                .isEqualTo(ConnectionApi.ReviewerThreshold.INSUFFICIENT);
+        respond(200, "{\"status\":\"temporarily_unknown\"}", null);
+        assertThat(api.reviewerThreshold("team-1", "sac_test", "dev", "alice", 2, List.of("bob")))
+                .isEqualTo(ConnectionApi.ReviewerThreshold.TEMPORARILY_UNKNOWN);
+
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(3)).sendAsync(requests.capture(), any());
+        var mapper = new JsonMapper();
+        var expected = List.of("{\"threshold\":2}", "{\"threshold\":2,\"candidate_ids\":[]}",
+                "{\"threshold\":2,\"candidate_ids\":[\"bob\"]}");
+        for (int i = 0; i < expected.size(); i++) {
+            var request = requests.getAllValues().get(i);
+            assertThat(request.uri().toString()).isEqualTo(
+                    "https://sotto.test/integrations/access/v1/orgs/team-1/environments/dev/members/alice/reviewer-threshold");
+            assertThat(request.method()).isEqualTo("POST");
+            assertThat(request.headers().firstValue("Authorization")).contains("Bearer sac_test");
+            assertThat(request.headers().firstValue("Content-Type")).contains("application/json");
+            assertThat(request.headers().firstValue("Signature-Input")).isEmpty();
+            var body = HttpResponse.BodySubscribers.ofByteArray();
+            request.bodyPublisher().orElseThrow().subscribe(new java.util.concurrent.Flow.Subscriber<>() {
+                public void onSubscribe(java.util.concurrent.Flow.Subscription subscription) {
+                    body.onSubscribe(subscription);
+                }
+
+                public void onNext(java.nio.ByteBuffer bytes) { body.onNext(List.of(bytes)); }
+                public void onError(Throwable error) { body.onError(error); }
+                public void onComplete() { body.onComplete(); }
+            });
+            assertThat(mapper.readTree(body.getBody().toCompletableFuture().get(1, TimeUnit.SECONDS)))
+                    .isEqualTo(mapper.readTree(expected.get(i)));
+        }
+    }
+
+    @Test
+    void reviewerThresholdFailsClosedOnUnavailableOrInvalidResponses() throws Exception {
+        var api = new ConnectionApi(client);
+        respond(404, "", null);
+        assertThat(api.reviewerThreshold("team-1", "sac_test", "dev", "alice", 2, null))
+                .isEqualTo(ConnectionApi.ReviewerThreshold.TEMPORARILY_UNKNOWN);
+        respond(401, "", null);
+        assertThatThrownBy(() -> api.reviewerThreshold("team-1", "sac_test", "dev", "alice", 2, null))
+                .isInstanceOfSatisfying(SottoClient.Failure.class,
+                        failure -> assertThat(failure.kind()).isEqualTo(SottoClient.Kind.UNAUTHENTICATED));
+        for (String invalid : List.of("{}", "{\"status\":true}", "{\"status\":\"unexpected\"}")) {
+            respond(200, invalid, null);
+            assertThatThrownBy(() -> api.reviewerThreshold("team-1", "sac_test", "dev", "alice", 2, null))
+                    .isInstanceOfSatisfying(SottoClient.Failure.class,
+                            failure -> assertThat(failure.kind()).isEqualTo(SottoClient.Kind.INVALID_RESPONSE));
+        }
+    }
+
+    @Test
     void deadlineStatusLooksUpTheTrackedGrantWithinTheOrganisation() throws Exception {
         respond(200, """
                 {"status":"removed","grant_generation":42}

@@ -34,6 +34,9 @@
                th:aria-label="|${entry.label}, requested by ${entry.requester}|" th:text="${entry.label}"></a>
             · <span th:text="${entry.requester}"></span>
             · <th:block th:if="${awaitingGrant}">Submitted </th:block><time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+            <th:block th:if="${!awaitingGrant and entry.requiredApprovals > 1}">
+                · <span th:text="|${entry.approvalCount} recorded · ${entry.requiredApprovals} eligible approvals required|"></span>
+            </th:block>
             <th:block th:if="${awaitingGrant and entry.approvedAt != null}">
                 · Approved <time th:datetime="${entry.approvedAt}" th:text="${#temporals.format(entry.approvedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
             </th:block>

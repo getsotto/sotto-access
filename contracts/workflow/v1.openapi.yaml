@@ -311,6 +311,14 @@ components:
               requester: { type: string }
               submittedAt: { type: string, format: date-time }
               approvedAt: { type: [string, 'null'], format: date-time }
+              approvalProgress: { $ref: '#/components/schemas/ApprovalProgress' }
+    ApprovalProgress:
+      type: object
+      description: Recorded votes and the policy threshold. Access rechecks voter eligibility at finalisation.
+      required: [required, recorded]
+      properties:
+        required: { type: integer, minimum: 2, maximum: 10 }
+        recorded: { type: integer, minimum: 0 }
     BrowserPath:
       type: string
       description: A path from the Access origin. Open it in a browser using the normal Access sign-in.
@@ -328,7 +336,8 @@ components:
         state: { type: string }
         browserPath:
           $ref: '#/components/schemas/BrowserPath'
-          description: Present for a pending temporary request when the caller can review it.
+          description: Present when the caller can review a pending request that requires browser review.
+        approvalProgress: { $ref: '#/components/schemas/ApprovalProgress' }
         temporaryAccess:
           description: The request decision and the latest separate grant observation, when temporary access was requested.
           type: object

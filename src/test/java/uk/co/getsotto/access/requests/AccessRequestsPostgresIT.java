@@ -108,6 +108,123 @@ class AccessRequestsPostgresIT {
                 Optional.of(new ConnectionApi.Readiness(member, granted, reviewer))));
     }
 
+    private void reviewThreshold(long version, int required) {
+        db.update("""
+                INSERT INTO environment_review_policies (issuer, org_id, env_id, version, reviewer_threshold, author_id)
+                VALUES (?, ?, 'env', ?, ?, 'owner')
+                """, actor.issuer(), org, version, required);
+    }
+
+    @Test
+    void multipleApprovalsUsePinnedPolicyAndRecheckCurrentVoters() throws Exception {
+        reviewThreshold(1, 2);
+        var first = new SottoIdentity(actor.issuer(), "first");
+        var second = new SottoIdentity(actor.issuer(), "second");
+        authorise(first, ConnectionApi.Role.ADMIN);
+        authorise(second, ConnectionApi.Role.OWNER);
+        when(connections.reviewerThreshold(org, attempt, "env", actor.userId(), 2, null))
+                .thenReturn(ConnectionApi.ReviewerThreshold.TEMPORARILY_UNKNOWN, ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        assertThat(requests.submit(actor, org, "env", null).open()).isNull();
+        assertThatThrownBy(() -> requests.workflowSubmit(actor, org, "env", UUID.randomUUID(), null))
+                .isInstanceOfSatisfying(AccessRequests.WorkflowConflict.class,
+                        conflict -> assertThat(conflict.browserPath()).isEqualTo("/orgs/" + org + "/environments/env"));
+
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        reviewThreshold(2, 1);
+        assertThatThrownBy(() -> requests.workflowAct(first, id, UUID.randomUUID(), APPROVE, "Pending", null))
+                .isInstanceOfSatisfying(AccessRequests.WorkflowConflict.class,
+                        conflict -> assertThat(conflict.browserPath()).isEqualTo("/requests/" + id));
+        assertThat(requests.act(first, id, APPROVE, null)).isTrue();
+        assertThat(requests.act(first, id, APPROVE, null)).isFalse();
+
+        when(connections.reviewerThreshold(eq(org), eq(attempt), eq("env"), eq(actor.userId()), eq(2),
+                argThat(ids -> ids != null && ids.size() == 2 && ids.containsAll(List.of("first", "second")))))
+                .thenReturn(ConnectionApi.ReviewerThreshold.INSUFFICIENT, ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        assertThat(requests.act(second, id, APPROVE, null)).isTrue();
+        var pending = requests.detail(actor, id);
+        assertThat(pending.request().state()).isEqualTo("Pending");
+        assertThat(pending.reviewProgress().required()).isEqualTo(2);
+        assertThat(pending.reviewProgress().votes()).extracting(AccessRequests.Vote::reviewer)
+                .containsExactlyInAnyOrder("first", "second");
+        assertThat(requests.act(second, id, APPROVE, null)).isTrue();
+        var approved = requests.detail(actor, id);
+        assertThat(approved.reviewProgress().votes()).isEqualTo(pending.reviewProgress().votes());
+        assertThat(approved.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved");
+    }
+
+    @Test
+    void temporaryVotesForDifferentEndsRemainPendingAndOneDeclineClosesTheRequest() throws Exception {
+        reviewThreshold(1, 2);
+        var first = new SottoIdentity(actor.issuer(), "first");
+        var second = new SottoIdentity(actor.issuer(), "second");
+        authorise(first, ConnectionApi.Role.ADMIN);
+        authorise(second, ConnectionApi.Role.ADMIN);
+        when(connections.reviewerThreshold(org, attempt, "env", actor.userId(), 2, null))
+                .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        when(connections.temporarySupported(org, attempt, "env", actor.userId())).thenReturn(true);
+        var end = Instant.parse("2099-12-01T10:00:00Z");
+        var later = end.plus(Duration.ofHours(1));
+        UUID id = requests.submit(actor, org, "env", null, end).open().id();
+
+        assertThat(requests.act(first, id, APPROVE, null, end)).isTrue();
+        assertThat(requests.act(second, id, APPROVE, null, later)).isTrue();
+        assertThat(requests.act(second, id, APPROVE, null, end)).isFalse();
+        var pending = requests.detail(actor, id);
+        assertThat(pending.request().state()).isEqualTo("Pending");
+        assertThat(pending.reviewProgress().deadlineGuidance()).contains("withdraw and submit again");
+
+        when(connections.reviewerThreshold(org, attempt, "env", actor.userId(), 1, List.of(first.userId())))
+                .thenReturn(ConnectionApi.ReviewerThreshold.TEMPORARILY_UNKNOWN, ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        assertThatThrownBy(() -> requests.act(first, id, DECLINE, null))
+                .isInstanceOf(AccessRequests.EligibilityDenied.class);
+        assertThat(requests.act(first, id, DECLINE, "Declined after further review")).isTrue();
+        var declined = requests.detail(actor, id);
+        assertThat(declined.request().state()).isEqualTo("Declined");
+        assertThat(declined.reviewProgress().votes()).extracting(AccessRequests.Vote::approvedEnd)
+                .containsExactlyInAnyOrder(end, later);
+    }
+
+    @Test
+    void temporaryQuorumUsesTheAgreedEndAtPostgresPrecision() throws Exception {
+        reviewThreshold(1, 2);
+        var first = new SottoIdentity(actor.issuer(), "first");
+        var second = new SottoIdentity(actor.issuer(), "second");
+        authorise(first, ConnectionApi.Role.ADMIN);
+        authorise(second, ConnectionApi.Role.ADMIN);
+        when(connections.temporarySupported(org, attempt, "env", actor.userId())).thenReturn(true);
+        when(connections.reviewerThreshold(eq(org), eq(attempt), eq("env"), eq(actor.userId()), eq(2),
+                any()))
+                .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        var end = Instant.parse("2099-12-01T10:00:00.123456Z");
+        UUID id = requests.submit(actor, org, "env", null, end).open().id();
+
+        assertThat(requests.act(first, id, APPROVE, null, end.plusNanos(100))).isTrue();
+        assertThat(requests.act(second, id, APPROVE, null, end.plusNanos(900))).isTrue();
+        var approved = requests.detail(actor, id);
+        assertThat(approved.request().state()).isEqualTo("Approved");
+        assertThat(approved.temporary().approvedEnd()).isEqualTo(end);
+        assertThat(approved.reviewProgress().votes()).extracting(AccessRequests.Vote::approvedEnd).containsOnly(end);
+    }
+
+    @Test
+    void pendingRequestsCapDistinctVotesAtTheCandidateLimit() throws Exception {
+        reviewThreshold(1, 2);
+        var reviewer = new SottoIdentity(actor.issuer(), "extra");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        when(connections.reviewerThreshold(org, attempt, "env", actor.userId(), 2, null))
+                .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        db.update("""
+                INSERT INTO access_reviewer_votes (request_id, reviewer_id, approved_at)
+                SELECT ?, 'reviewer-' || n, clock_timestamp() FROM generate_series(1, 50) n
+                """, id);
+
+        assertThat(requests.act(reviewer, id, APPROVE, null)).isFalse();
+        var pending = requests.detail(actor, id);
+        assertThat(pending.reviewProgress().votes()).hasSize(50);
+        assertThat(pending.reviewProgress().limitGuidance()).contains("withdraw and submit again");
+    }
+
     @Test
     void temporaryApprovalPreservesTheProposalAndRejectsElapsedOrUnreviewedDecisions() throws Exception {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");

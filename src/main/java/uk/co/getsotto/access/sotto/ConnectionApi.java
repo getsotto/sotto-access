@@ -3,6 +3,7 @@ package uk.co.getsotto.access.sotto;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -77,6 +78,39 @@ public class ConnectionApi {
         return new Eligibility(fact(data, "submit"), fact(data, "review"), fact(data, "read_history"),
                 fact(data, "withdraw_own"), explicitlyAllowed(data, "publish"), explicitlyAllowed(data, "relabel"),
                 explicitlyAllowed(data, "unpublish"));
+    }
+
+    public enum ReviewerThreshold { SUFFICIENT, INSUFFICIENT, TEMPORARILY_UNKNOWN }
+
+    public ReviewerThreshold reviewerThreshold(String org, String token, String environment, String requester,
+                                               int threshold, List<String> candidateIds) throws SottoClient.Failure {
+        if (!identifier(environment) || !identifier(requester) || threshold < 1 || threshold > 10) {
+            throw new IllegalArgumentException("Invalid reviewer threshold request");
+        }
+        if (candidateIds != null && (candidateIds.size() > 50
+                || candidateIds.stream().anyMatch(id -> id == null || id.isEmpty() || id.indexOf(0) >= 0))) {
+            throw new IllegalArgumentException("Invalid reviewer candidate IDs");
+        }
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        var payload = candidateIds == null ? Map.of("threshold", threshold)
+                : Map.of("threshold", threshold, "candidate_ids", List.copyOf(candidateIds));
+        JsonNode data;
+        try {
+            data = client.scopedPost(credential, "environments/" + environment + "/members/" + requester
+                    + "/reviewer-threshold", payload, JsonNode.class);
+        } catch (SottoClient.Failure failure) {
+            if (failure.kind() == SottoClient.Kind.NOT_FOUND
+                    && (failure.code() == null || "not_found".equals(failure.code()))) {
+                return ReviewerThreshold.TEMPORARILY_UNKNOWN;
+            }
+            throw failure;
+        }
+        return switch (data.path("status").asString("")) {
+            case "sufficient" -> ReviewerThreshold.SUFFICIENT;
+            case "insufficient" -> ReviewerThreshold.INSUFFICIENT;
+            case "temporarily_unknown" -> ReviewerThreshold.TEMPORARILY_UNKNOWN;
+            default -> throw invalid();
+        };
     }
 
     public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }
