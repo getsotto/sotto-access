@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if (( $# != 2 )); then
+    printf 'Usage: %s <release-tag> <project-version>\n' "$0" >&2
+    exit 2
+fi
+
 tag="$1"
 version="$2"
 

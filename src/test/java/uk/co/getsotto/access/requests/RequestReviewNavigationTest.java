@@ -1,6 +1,7 @@
 package uk.co.getsotto.access.requests;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.mock.web.MockHttpSession;
@@ -115,6 +117,48 @@ class RequestReviewNavigationTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(page).contains(history, "Development (env-two)", "Declined",
                 "completed?page=1", "completed?page=3");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/my-requests, 1, ''", "/my-requests, 2, ?page=2",
+            "/my-requests/completed, 1, ''", "/my-requests/completed, 2, ?page=2"})
+    void requesterReturnsToTheSameMyRequestsListAndPage(String list, int listPage, String pageQuery) throws Exception {
+        var requester = signIn("requester");
+        boolean completed = list.endsWith("completed");
+        var entry = new AccessRequests.OwnEntry(id, "Development", "env-two", completed ? "Declined" : "Pending",
+                Instant.EPOCH);
+        when(requests.ownRequests(requester, ORG, listPage, completed))
+                .thenReturn(new AccessRequests.OwnPage(List.of(entry), true));
+        when(requests.detail(requester, id)).thenReturn(detail("Development", entry.state(), true));
+        var listPath = "/orgs/" + ORG + list;
+
+        var listing = page(listPath + pageQuery);
+        var requestPath = HtmlUtils.htmlUnescape(firstHref(listing, "Development \\(env-two\\)"));
+        assertThat(requestPath).startsWith(history);
+        var detailPage = page(requestPath);
+        assertThat(HtmlUtils.htmlUnescape(firstHref(detailPage, "My requests"))).isEqualTo(listPath + pageQuery);
+        assertThat(detailPage).contains("id=\"direct-request-link\" href=\"" + history + "\"");
+    }
+
+    @Test
+    void directRequestLinkStillReturnsToMyRequests() throws Exception {
+        var requester = signIn("requester");
+        when(requests.detail(requester, id)).thenReturn(detail("Development", "Declined", true));
+
+        assertThat(firstHref(page(history), "My requests")).isEqualTo("/orgs/" + ORG + "/my-requests");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"?openPage=0", "?completedPage=0", "?openPage=2&completedPage=2"})
+    void requestHistoryRejectsAnInvalidMyRequestsPage(String query) throws Exception {
+        signIn("requester");
+        mvc.perform(get(URI.create(history + query))).andExpect(status().isBadRequest());
+    }
+
+    private static String firstHref(String page, String text) {
+        var link = Pattern.compile("<a[^>]*href=\"([^\"]*)\"[^>]*>\\s*" + text + "\\s*</a>").matcher(page);
+        assertThat(link.find()).as("link %s", text).isTrue();
+        return link.group(1);
     }
 
     @ParameterizedTest
@@ -666,12 +710,28 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {1, 2})
-    void theFirstTwoEmptyQueuePagesNeedNoAdditionalLink(int queuePage) throws Exception {
+    @CsvSource(value = {
+            "/orgs/test-org/reviews|No pending requests to review on this page.",
+            "/orgs/test-org/reviews/awaiting-grant|No approved requests awaiting a grant on this page."
+    }, delimiter = '|')
+    void anEmptySecondQueuePageLinksDirectlyBackToTheFirstPage(String path, String emptyMessage) throws Exception {
         var reviewer = signIn("reviewer");
-        when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+        var empty = new AccessRequests.QueuePage(List.of(), false, true);
+        when(requests.queue(reviewer, ORG, 2)).thenReturn(empty);
+        when(requests.awaitingGrant(reviewer, ORG, 2)).thenReturn(empty);
 
-        assertThat(page(QUEUE + "?page=" + queuePage)).doesNotContain("Go to first page");
+        assertThat(page(path + "?page=2"))
+                .contains(emptyMessage,
+                        "href=\"" + path + "\">Go to first page</a>",
+                        "href=\"" + path + "?page=1\">Previous page</a>");
+    }
+
+    @Test
+    void anEmptyFirstQueuePageNeedsNoAdditionalLink() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        assertThat(page(QUEUE)).doesNotContain("Go to first page");
     }
 
     @ParameterizedTest
@@ -740,6 +800,26 @@ class RequestReviewNavigationTest {
         assertThat(page(history)).contains(
                 "<title>" + escapedLabel + " · Request history · Sotto Access</title>",
                 "<h1>" + escapedLabel + "</h1>");
+    }
+
+    @Test
+    void reviewerCanTellRequestsForEnvironmentsWithTheSameLabelApart() throws Exception {
+        var reviewer = signIn("reviewer");
+        var liveRequest = UUID.randomUUID();
+        var testRequest = UUID.randomUUID();
+        when(requests.detail(reviewer, liveRequest)).thenReturn(detail("Payments", "Pending", false, "payments-live"));
+        when(requests.detail(reviewer, testRequest)).thenReturn(detail("Payments", "Pending", false, "payments-test"));
+
+        var cases = List.of(
+                new String[] {liveRequest.toString(), "payments-live", "payments-test"},
+                new String[] {testRequest.toString(), "payments-test", "payments-live"});
+        for (var c : cases) {
+            var html = page("/requests/" + c[0]);
+            assertThat(html).contains("<h1>Payments</h1>")
+                    .containsSubsequence("<dt>Sotto environment ID</dt>", ">" + c[1] + "</dd>",
+                            "action=\"/requests/" + c[0] + "/actions\"", "Approve request")
+                    .doesNotContain(">" + c[2] + "</dd>");
+        }
     }
 
     @Test
@@ -1062,6 +1142,16 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void requesterIdWrapsInsteadOfWideningTheHistory() throws Exception {
+        var requester = signIn("requester");
+        when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true));
+
+        assertThat(page(history)).contains("<dt>Requested by</dt><dd class=\"requester\">requester</dd>");
+        assertThat(new ClassPathResource("static/css/access.css").getContentAsString(StandardCharsets.UTF_8))
+                .containsPattern("\\.requester\\b[^{]*\\{\\s*overflow-wrap: anywhere;");
+    }
+
+    @Test
     void requesterDoesNotSeeTheReviewQueueLink() throws Exception {
         var requester = signIn("requester");
         when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true));
@@ -1316,6 +1406,12 @@ class RequestReviewNavigationTest {
         return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
                 List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null, null)), mine, false,
                 ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env");
+    }
+
+    private static AccessRequests.Detail detail(String label, String state, boolean mine, String environmentId) {
+        return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
+                List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null, null)), mine, false,
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, environmentId);
     }
 
     private String page(String path) throws Exception {
