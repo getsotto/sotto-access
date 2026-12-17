@@ -25,7 +25,10 @@
     <label th:unless="${requests.entries.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
     <ul th:unless="${requests.entries.isEmpty()}">
         <li th:each="entry : ${requests.entries}">
-            <a th:href="@{/requests/{id}(id=${entry.id})}" th:text="|${entry.label} (${entry.environment})|"></a>
+            <a th:href="${completed}
+                        ? @{/requests/{id}(id=${entry.id},completedPage=${page})}
+                        : (${page > 1} ? @{/requests/{id}(id=${entry.id},openPage=${page})} : @{/requests/{id}(id=${entry.id})})"
+               th:text="|${entry.label} (${entry.environment})|"></a>
             · <span th:text="${entry.state}"></span>
             · <time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
         </li>

@@ -16,7 +16,11 @@
         <p th:text="${policy.versionLabel()}"></p>
         <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
     </section>
-    <a th:if="${detail.mine}" th:href="@{/orgs/{org}/my-requests(org=${detail.org})}">My requests</a>
+    <a th:if="${detail.mine}" th:href="${completedPage != null}
+                ? (${completedPage > 1} ? @{/orgs/{org}/my-requests/completed(org=${detail.org},page=${completedPage})}
+                                        : @{/orgs/{org}/my-requests/completed(org=${detail.org})})
+                : (${openPage != null and openPage > 1} ? @{/orgs/{org}/my-requests(org=${detail.org},page=${openPage})}
+                                                        : @{/orgs/{org}/my-requests(org=${detail.org})})">My requests</a>
     <p th:if="${requestActionNotice}" role="status" th:text="${requestActionNotice}"></p>
     <p th:unless="${detail.eligibility.submit}">You can view existing request history during the Sotto Cloud export window.</p>
     <label id="request-time-zone" class="screen-only" hidden><input type="checkbox" autocomplete="off"> Show local time</label>

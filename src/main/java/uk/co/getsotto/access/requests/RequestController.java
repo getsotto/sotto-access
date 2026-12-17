@@ -270,12 +270,12 @@ class RequestController {
             model.addAttribute("approvalEndError", invalid instanceof DateTimeParseException
                     ? INVALID_END_FORMAT : invalid.getMessage());
             model.addAttribute("approvedEnd", approvedEnd);
-            return detail(id, page, null, "", actor, model);
+            return detail(id, page, null, null, null, "", actor, model);
         } catch (AccessRequests.InvalidDeclineNote invalid) {
             response.setStatus(400);
             model.addAttribute("declineNoteError", invalid.getMessage());
             model.addAttribute("declineNote", declineNote);
-            return detail(id, page, null, "", actor, model);
+            return detail(id, page, null, null, null, "", actor, model);
         } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
             model.addAttribute("returnPath", history);
             model.addAttribute("returnLabel", "Return to request");
@@ -288,9 +288,12 @@ class RequestController {
     @GetMapping(HISTORY)
     String detail(@PathVariable UUID id, @RequestParam(defaultValue = "1") int page,
             @RequestParam(required = false) Integer awaitingGrantPage,
+            @RequestParam(required = false) Integer openPage,
+            @RequestParam(required = false) Integer completedPage,
             @RequestParam(name = "q", defaultValue = "") String search,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
-        if (page < 1 || (awaitingGrantPage != null && awaitingGrantPage < 1)) {
+        if (page < 1 || invalidPage(awaitingGrantPage) || invalidPage(openPage) || invalidPage(completedPage)
+                || (openPage != null && completedPage != null)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         var detail = requests.detail(actor, id);
@@ -306,7 +309,13 @@ class RequestController {
         model.addAttribute("id", id);
         model.addAttribute("page", page);
         model.addAttribute("awaitingGrantPage", awaitingGrantPage);
+        model.addAttribute("openPage", openPage);
+        model.addAttribute("completedPage", completedPage);
         return "request-detail";
+    }
+
+    private static boolean invalidPage(Integer page) {
+        return page != null && page < 1;
     }
 
     private static Instant parseEnd(String input) {

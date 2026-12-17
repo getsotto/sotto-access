@@ -120,6 +120,48 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"/my-requests, 1, ''", "/my-requests, 2, ?page=2",
+            "/my-requests/completed, 1, ''", "/my-requests/completed, 2, ?page=2"})
+    void requesterReturnsToTheSameMyRequestsListAndPage(String list, int listPage, String pageQuery) throws Exception {
+        var requester = signIn("requester");
+        boolean completed = list.endsWith("completed");
+        var entry = new AccessRequests.OwnEntry(id, "Development", "env-two", completed ? "Declined" : "Pending",
+                Instant.EPOCH);
+        when(requests.ownRequests(requester, ORG, listPage, completed))
+                .thenReturn(new AccessRequests.OwnPage(List.of(entry), true));
+        when(requests.detail(requester, id)).thenReturn(detail("Development", entry.state(), true));
+        var listPath = "/orgs/" + ORG + list;
+
+        var listing = page(listPath + pageQuery);
+        var requestPath = HtmlUtils.htmlUnescape(firstHref(listing, "Development \\(env-two\\)"));
+        assertThat(requestPath).startsWith(history);
+        var detailPage = page(requestPath);
+        assertThat(HtmlUtils.htmlUnescape(firstHref(detailPage, "My requests"))).isEqualTo(listPath + pageQuery);
+        assertThat(detailPage).contains("id=\"direct-request-link\" href=\"" + history + "\"");
+    }
+
+    @Test
+    void directRequestLinkStillReturnsToMyRequests() throws Exception {
+        var requester = signIn("requester");
+        when(requests.detail(requester, id)).thenReturn(detail("Development", "Declined", true));
+
+        assertThat(firstHref(page(history), "My requests")).isEqualTo("/orgs/" + ORG + "/my-requests");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"?openPage=0", "?completedPage=0", "?openPage=2&completedPage=2"})
+    void requestHistoryRejectsAnInvalidMyRequestsPage(String query) throws Exception {
+        signIn("requester");
+        mvc.perform(get(URI.create(history + query))).andExpect(status().isBadRequest());
+    }
+
+    private static String firstHref(String page, String text) {
+        var link = Pattern.compile("<a[^>]*href=\"([^\"]*)\"[^>]*>\\s*" + text + "\\s*</a>").matcher(page);
+        assertThat(link.find()).as("link %s", text).isTrue();
+        return link.group(1);
+    }
+
+    @ParameterizedTest
     @CsvSource({
             "approve, APPROVE, Approved, 1",
             "decline, DECLINE, Declined, 1",
