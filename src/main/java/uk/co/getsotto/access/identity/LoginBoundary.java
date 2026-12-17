@@ -34,7 +34,7 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
     private static final Pattern LIST_PAGE_RETURN =
             Pattern.compile(REQUEST_PATH + "[?](?:" + String.join("|", LIST_PAGES) + ")=" + PAGE_NUMBER);
-    private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next|reviewer-groups)");
+    private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next|reviewer-groups|grant-reviews(?:/" + REQUEST_ID + ")?)");
     private static final Pattern REVIEWER_GROUP_EDIT = Pattern.compile(
             ORGANISATION + "reviewer-groups[?]groupId=" + REQUEST_ID);
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(

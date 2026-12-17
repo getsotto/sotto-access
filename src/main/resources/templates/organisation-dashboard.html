@@ -12,6 +12,10 @@
     <p th:text="|Organisation ${org}|"></p>
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Browse requestable environments</a>
 
+    <p th:if="${dashboard.canScheduleGrantReviews}">
+        <a th:href="@{/orgs/{org}/grant-reviews(org=${org})}">Schedule periodic grant reviews</a>
+    </p>
+
     <section>
         <h2>My requests</h2>
         <p th:if="${dashboard.own.pending == 0 and dashboard.own.awaitingGrant == 0}">
