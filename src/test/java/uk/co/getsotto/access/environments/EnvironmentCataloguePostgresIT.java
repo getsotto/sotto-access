@@ -220,6 +220,21 @@ class EnvironmentCataloguePostgresIT {
             assertThat(first.hasNext()).isTrue();
             assertThat(second.entries()).containsExactlyElementsOf(expected.subList(12, expected.size()));
             assertThat(second.hasNext()).isFalse();
+
+            when(member.ownsEnvironment("env-02")).thenReturn(false);
+            clearInvocations(member);
+            var firstWorkflowPage = catalogue.workflowPage(alice, "team", null, null);
+            assertThat(firstWorkflowPage.entries()).containsExactlyElementsOf(expected.subList(0, 11));
+            assertThat(firstWorkflowPage.nextLabel()).isEqualTo("shipping");
+            assertThat(firstWorkflowPage.nextId()).isEqualTo("env-02");
+            verify(member, times(12)).ownsEnvironment(anyString());
+            verify(member, never()).ownsEnvironment("env-03");
+
+            var lastWorkflowPage = catalogue.workflowPage(alice, "team",
+                    firstWorkflowPage.nextLabel(), firstWorkflowPage.nextId());
+            assertThat(lastWorkflowPage.entries()).containsExactlyElementsOf(expected.subList(12, expected.size()));
+            assertThat(lastWorkflowPage.nextLabel()).isNull();
+            assertThat(lastWorkflowPage.nextId()).isNull();
         }
     }
 

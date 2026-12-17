@@ -1,6 +1,5 @@
 package uk.co.getsotto.access.sotto;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -8,10 +7,16 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.nimbusds.jose.jwk.ECKey;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import uk.co.getsotto.access.identity.SottoRegistration;
 
@@ -19,6 +24,8 @@ import uk.co.getsotto.access.identity.SottoRegistration;
 @Component
 @ConditionalOnProperty(name = "access.sotto.enabled", havingValue = "true")
 public final class SottoClient {
+    private static final String WORKFLOW_INTROSPECT_PATH = "/integrations/access/workflow/v1/introspect";
+
     private final URI base;
     private final HttpClient http;
     private final ECKey key;
@@ -32,22 +39,27 @@ public final class SottoClient {
     }
 
     <T> T signedGet(String route, Class<T> type) throws Failure {
-        return signed(route, null, type);
+        return exchange(signedRequest(base.resolve(checkedRoute(route)), null), type);
     }
 
     <T> T signedPost(String route, Object payload, Class<T> type) throws Failure {
-        return signed(route, json.writeValueAsBytes(payload), type);
+        return exchange(signedRequest(base.resolve(checkedRoute(route)), json.writeValueAsBytes(payload)), type);
+    }
+
+    JsonNode workflowIntrospect(String token) throws Failure {
+        var request = signedRequest(base.resolve(WORKFLOW_INTROSPECT_PATH),
+                json.writeValueAsBytes(Map.of("token", token)));
+        return exchange(request, JsonNode.class);
     }
 
     <T> T scopedGet(OrganisationCredential credential, String route, Class<T> type) throws Failure {
-        var request = request("orgs/" + credential.orgId + "/" + checkedRoute(route))
-                .header("Authorization", "Bearer " + credential.token).GET();
+        var request = request(base.resolve(checkedRoute("orgs/" + credential.orgId + "/" + checkedRoute(route))))
+                .header("Authorization", "Bearer " + credential.token).GET().build();
         return exchange(request, type);
     }
 
-    private <T> T signed(String route, byte[] body, Class<T> type) throws Failure {
-        var request = request(route);
-        var target = request.build().uri();
+    private HttpRequest signedRequest(URI target, byte[] body) {
+        var request = request(target);
         String method = body == null ? "GET" : "POST";
         if (body != null) request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(body));
         try {
@@ -55,11 +67,11 @@ public final class SottoClient {
         } catch (Exception failure) {
             throw new IllegalStateException("Could not sign the Sotto request", failure);
         }
-        return exchange(request, type);
+        return request.build();
     }
 
-    private HttpRequest.Builder request(String route) {
-        return HttpRequest.newBuilder(base.resolve(checkedRoute(route)))
+    private HttpRequest.Builder request(URI target) {
+        return HttpRequest.newBuilder(target)
                 .timeout(Duration.ofSeconds(10)).header("Accept", "application/json");
     }
 
@@ -74,18 +86,32 @@ public final class SottoClient {
         return route;
     }
 
-    private <T> T exchange(HttpRequest.Builder request, Class<T> type) throws Failure {
-        HttpResponse<byte[]> response;
+    private HttpResponse<byte[]> sendWithBodyDeadline(HttpRequest request) throws Failure {
+        // The request timeout alone can leave a body read pending after the response headers arrive.
+        long timeoutMillis = request.timeout().orElseThrow().toMillis();
+        var pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
-        } catch (HttpTimeoutException timeout) {
+            return pending.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            pending.cancel(true);
             throw new Failure(Kind.TIMEOUT, 0, null);
-        } catch (IOException unavailable) {
-            throw new Failure(Kind.UNAVAILABLE, 0, null);
         } catch (InterruptedException interrupted) {
+            pending.cancel(true);
             Thread.currentThread().interrupt();
             throw new Failure(Kind.INTERRUPTED, 0, null);
+        } catch (ExecutionException failed) {
+            var kind = failed.getCause() instanceof HttpTimeoutException ? Kind.TIMEOUT : Kind.UNAVAILABLE;
+            throw new Failure(kind, 0, null);
+        } catch (CancellationException cancelled) {
+            throw new Failure(Kind.UNAVAILABLE, 0, null);
         }
+    }
+
+    private <T> T exchange(HttpRequest request, Class<T> type) throws Failure {
+        return decode(sendWithBodyDeadline(request), type);
+    }
+
+    private <T> T decode(HttpResponse<byte[]> response, Class<T> type) throws Failure {
         int status = response.statusCode();
         if (status < 200 || status >= 300) {
             Kind kind = switch (status) {

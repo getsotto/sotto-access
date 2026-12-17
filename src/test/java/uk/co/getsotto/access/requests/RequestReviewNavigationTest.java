@@ -749,7 +749,7 @@ class RequestReviewNavigationTest {
         var reason = "a".repeat(501);
         var error = "Use up to 500 characters of plain text for the reason.";
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
-        when(requests.submit(requester, ORG, "env", reason)).thenReturn(requestableEnvironment(error));
+        when(requests.submit(requester, ORG, "env", reason, null, 0L)).thenReturn(requestableEnvironment(error));
 
         assertThat(page(path))
                 .contains("<small id=\"reason-help\">")
@@ -839,7 +839,7 @@ class RequestReviewNavigationTest {
         var pending = new AccessRequests.Page("Payments", new AccessRequests.Open(id, "Pending"), false, true,
                 ENVIRONMENT, MEMBERS, null, true);
         when(requests.inspect(member, ORG, "env")).thenReturn(requestableEnvironment(null), pending);
-        when(requests.submit(member, ORG, "env", "handover")).thenReturn(pending);
+        when(requests.submit(member, ORG, "env", "handover", null, 0L)).thenReturn(pending);
         when(requests.detail(member, id)).thenReturn(
                 detail("Payments", "Pending", true), detail("Payments", "Withdrawn", true));
         when(requests.act(member, id, AccessRequests.Action.WITHDRAW, null)).thenReturn(true);
@@ -917,7 +917,7 @@ class RequestReviewNavigationTest {
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(member, ORG, Map.of(2, cataloguePage)));
         var reason = "Check the staging deployment";
-        when(requests.submit(member, ORG, "env", reason)).thenThrow(new AccessRequests.Missing());
+        when(requests.submit(member, ORG, "env", reason, null, 0L)).thenThrow(new AccessRequests.Missing());
 
         var error = mvc.perform(post(catalogue + "/env/requests?page=2")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("reason", reason))
@@ -936,7 +936,7 @@ class RequestReviewNavigationTest {
         var catalogue = "/orgs/" + ORG + "/environments";
         var environment = catalogue + "/env";
         var reason = "Check the staging deployment";
-        when(requests.submit(requester, ORG, "env", reason)).thenThrow(outage(databaseOutage));
+        when(requests.submit(requester, ORG, "env", reason, null, 0L)).thenThrow(outage(databaseOutage));
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
 
         var error = mvc.perform(post(URI.create(environment + "/requests" + pageQuery))
@@ -950,7 +950,7 @@ class RequestReviewNavigationTest {
         var recovered = page(recovery);
         assertThat(recovered).contains("Request access for myself");
         assertThat(link(recovered, "Requestable environments")).isEqualTo(catalogue + pageQuery);
-        verify(requests).submit(requester, ORG, "env", reason);
+        verify(requests).submit(requester, ORG, "env", reason, null, 0L);
         verify(requests).inspect(requester, ORG, "env");
     }
 
@@ -961,7 +961,7 @@ class RequestReviewNavigationTest {
         var path = "/orgs/" + ORG + "/environments/env";
         var reason = "a".repeat(501);
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
-        when(requests.submit(requester, ORG, "env", reason))
+        when(requests.submit(requester, ORG, "env", reason, null, 0L))
                 .thenReturn(requestableEnvironment("Use up to 500 characters of plain text for the reason."));
 
         var action = path + "/requests" + pageQuery;
@@ -1020,7 +1020,7 @@ class RequestReviewNavigationTest {
         verify(requests).inspect(requester, ORG, "env");
         verifyNoMoreInteractions(requests);
 
-        when(requests.submit(requester, ORG, "env", "new handover")).thenReturn(new AccessRequests.Page(
+        when(requests.submit(requester, ORG, "env", "new handover", null, 0L)).thenReturn(new AccessRequests.Page(
                 "Ledger sandbox", new AccessRequests.Open(newId, "Pending"), false, true, ENVIRONMENT, MEMBERS, null, true));
         mvc.perform(post(URI.create(environmentPath + "/requests" + query)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", "new handover"))
@@ -1090,6 +1090,215 @@ class RequestReviewNavigationTest {
 
     private static String unavailableMessage(boolean databaseOutage) {
         return databaseOutage ? "Sotto Access is temporarily unavailable." : "Sotto is temporarily unavailable.";
+    }
+
+    @Test
+    void temporaryRequestNormalisesAnExplicitOffsetAndRejectsAnUnzonedTime() throws Exception {
+        var requester = signIn("requester");
+        var environmentPath = "/orgs/" + ORG + "/environments/env";
+        var available = new AccessRequests.Page("Payments", null, false, true, ENVIRONMENT, MEMBERS, null, true, true);
+        when(requests.inspect(requester, ORG, "env")).thenReturn(available);
+        var end = Instant.parse("2027-01-15T17:00:00Z");
+        when(requests.submit(requester, ORG, "env", "Handover", end, 0L)).thenReturn(
+                new AccessRequests.Page("Payments", new AccessRequests.Open(id, "Pending"), false, true,
+                        ENVIRONMENT, MEMBERS, null, true, true));
+
+        assertThat(page(environmentPath)).contains("name=\"requestedEnd\"", "with a UTC offset");
+        var invalid = mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", "2027-01-15T18:00"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(invalid).contains("request-end-error requested-end-help", "aria-invalid=\"true\"",
+                "Handover", "2027-01-15T18:00");
+        verify(requests, never()).submit(requester, ORG, "env", "Handover", null, 0L);
+
+        mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", "2027-01-15T18:00:00+01:00"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", history));
+        verify(requests, times(1)).submit(requester, ORG, "env", "Handover", end, 0L);
+    }
+
+    @Test
+    void retryKeepsTheRequestedEndWhenTemporaryAccessBecomesUnavailable() throws Exception {
+        var requester = signIn("requester");
+        var environmentPath = "/orgs/" + ORG + "/environments/env";
+        var end = Instant.parse("2027-01-15T17:00:00Z");
+        var problem = "Temporary requests are currently unavailable for this environment.";
+        when(requests.submit(requester, ORG, "env", "Handover", end, 0L)).thenReturn(
+                new AccessRequests.Page("Payments", null, false, true, ENVIRONMENT, MEMBERS, problem, true, false));
+
+        var rejected = mvc.perform(post(environmentPath + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", end.toString()))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(rejected).contains(problem, "Handover",
+                "Clear the end time only if you want to request permanent access.");
+        var input = Pattern.compile("name=\"requestedEnd\"[^>]*value=\"([^\"]+)\"").matcher(rejected);
+        assertThat(input.find()).isTrue();
+        assertThat(input.group(1)).isEqualTo(end.toString());
+
+        mvc.perform(post(formAction(rejected)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "Handover").param("requestedEnd", input.group(1)))
+                .andExpect(status().isBadRequest());
+        verify(requests, times(2)).submit(requester, ORG, "env", "Handover", end, 0L);
+        verify(requests, never()).submit(requester, ORG, "env", "Handover", null, 0L);
+    }
+
+    @Test
+    void temporaryApprovalPreservesTheEndOnValidationFailureAndUsesTheStaleDecisionNotice() throws Exception {
+        var reviewer = signIn("reviewer");
+        var requested = Instant.parse("2027-01-15T17:00:00Z");
+        var earlier = Instant.parse("2027-01-15T16:00:00Z");
+        when(requests.detail(reviewer, id)).thenReturn(temporaryDetail("Pending", requested, null, null, null));
+        when(requests.act(reviewer, id, AccessRequests.Action.APPROVE, null, earlier))
+                .thenThrow(new AccessRequests.InvalidTemporaryEnd("Choose a future end time."))
+                .thenReturn(false);
+
+        assertThat(page(history)).contains("name=\"approvedEnd\"", "value=\"" + requested + "\"");
+        var invalid = mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "approve").param("approvedEnd", earlier.toString()).param("page", "2"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(invalid).contains("Choose a future end time.", "approval-end-error approved-end-help",
+                "value=\"" + earlier + "\"", "aria-invalid=\"true\"", QUEUE + "?page=2");
+
+        mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "approve").param("approvedEnd", earlier.toString()))
+                .andExpect(status().isSeeOther()).andExpect(flash().attribute("requestActionNotice", STALE_REVIEW_NOTICE));
+    }
+
+    @Test
+    void temporaryHistoryShowsBothDurationsAndDoesNotEquateOverdueWithRemoval() throws Exception {
+        var reviewer = signIn("reviewer");
+        var requested = Instant.parse("2027-01-15T17:00:00Z");
+        var approved = Instant.parse("2027-01-15T16:00:00Z");
+        var recorded = Instant.parse("2027-01-15T16:30:00.123456Z");
+        when(requests.detail(reviewer, id)).thenReturn(temporaryDetail("Fulfilled", requested, approved, "overdue", recorded));
+
+        assertThat(page(history)).contains("Requested end", "Approved end", "Recorded grant deadline",
+                "3h from submission", "1h from approval", "overdue for removal. Access may still be active.",
+                exactTime(requested), exactTime(approved), exactTime(recorded));
+    }
+
+    private static String exactTime(Instant instant) {
+        return "<time data-exact-time datetime=\"" + instant + "\">" + instant + "</time>";
+    }
+
+    private static AccessRequests.Detail temporaryDetail(String state, Instant requested, Instant approved,
+            String status, Instant recorded) {
+        var events = approved == null
+                ? List.of(new AccessRequests.Event("Pending", "requester", Instant.parse("2027-01-15T14:00:00Z"), null, null))
+                : List.of(new AccessRequests.Event("Pending", "requester", Instant.parse("2027-01-15T14:00:00Z"), null, null),
+                        new AccessRequests.Event("Approved", "reviewer", Instant.parse("2027-01-15T15:00:00Z"), null, null));
+        return new AccessRequests.Detail(new AccessRequests.Request("Payments", "requester", null, state),
+                events, false, false, ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env",
+                new AccessRequests.Temporary(requested, approved, status, recorded), true);
+    }
+
+    @Test
+    void renewalIntakeShowsGrantTermsAndSubmitsWithoutAnOriginalRequest() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var requester = signIn("requester");
+        var intake = "/orgs/" + ORG + "/environments/env/renewals";
+        var current = Instant.parse("2027-01-15T16:30:00.123456Z");
+        var end = Instant.parse("2027-01-16T17:00:00Z");
+        when(renewals.inspect(requester, ORG, "env"))
+                .thenReturn(new RenewalRequests.Intake("Payments", 19L, 2L, current, null, true));
+        when(renewals.submit(requester, ORG, "env", end, 19L, 2L, 0L)).thenReturn(id);
+
+        assertThat(page(intake)).contains("Grant generation", ">19</dd>", "Deadline revision",
+                ">2</dd>", ">" + current + "</time>", "Request renewal",
+                "name=\"grantGeneration\" value=\"19\"", "name=\"deadlineRevision\" value=\"2\"");
+        var invalid = mvc.perform(post(intake).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("requestedEnd", "2027-01-16T18:00")
+                        .param("grantGeneration", "19").param("deadlineRevision", "2"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(invalid).contains("with a UTC offset", "renewal-end-error renewal-end-help",
+                "value=\"2027-01-16T18:00\"");
+        verify(renewals, never()).submit(requester, ORG, "env", end, 19L, 2L, 0L);
+
+        mvc.perform(post(intake).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("requestedEnd", "2027-01-16T18:00:00+01:00")
+                        .param("grantGeneration", "19").param("deadlineRevision", "2"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", "/renewals/" + id));
+        verify(renewals).submit(requester, ORG, "env", end, 19L, 2L, 0L);
+    }
+
+    @Test
+    void renewalIntakeRejectsSubmissionWithoutBothDisplayedTerms() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        signIn("requester");
+        var intake = "/orgs/" + ORG + "/environments/env/renewals";
+
+        for (String supplied : List.of("grantGeneration", "deadlineRevision")) {
+            mvc.perform(post(intake).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("requestedEnd", "2027-01-16T17:00:00Z").param(supplied, "2"))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoMoreInteractions(renewals);
+    }
+
+    @Test
+    void renewalReviewKeepsItsQueuePageAndShowsTheSottoHandoffAfterApproval() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var reviewer = signIn("reviewer");
+        var current = Instant.parse("2027-01-15T16:30:00.123456Z");
+        var requested = Instant.parse("2027-01-16T17:00:00Z");
+        var approved = Instant.parse("2027-01-16T16:00:00Z");
+        var queue = QUEUE + "/renewals";
+        var detail = "/renewals/" + id;
+        var events = List.of(new RenewalRequests.Event("Pending", "requester", Instant.EPOCH));
+        when(renewals.queue(reviewer, ORG, 2)).thenReturn(new RenewalRequests.QueuePage(
+                List.of(new RenewalRequests.Entry(id, "Payments", "requester")), false));
+        when(renewals.detail(reviewer, id)).thenReturn(
+                new RenewalRequests.Detail(ORG, "env", "Payments", "requester", "Pending", 19L, 2L, current,
+                        requested, null, null, ENVIRONMENT, false, true, false, events),
+                new RenewalRequests.Detail(ORG, "env", "Payments", "requester", "Approved", 19L, 2L, current,
+                        requested, approved, null, ENVIRONMENT, false, false, false, events));
+        when(renewals.act(reviewer, id, AccessRequests.Action.APPROVE, approved)).thenReturn(true);
+
+        assertThat(page(queue + "?page=2")).contains(detail + "?page=2", "Payments", "requester");
+        assertThat(page(detail + "?page=2")).contains(queue + "?page=2", detail + "/actions?page=2",
+                ">" + current + "</time>", ">" + requested + "</time>", "Approve renewal", "Decline renewal")
+                .doesNotContain("Awaiting extension in Sotto", "Original access request", "Withdraw renewal");
+        mvc.perform(post(detail + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "approve").param("approvedEnd", approved.toString()).param("page", "2"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", detail + "?page=2"));
+        assertThat(page(detail + "?page=2")).contains("Awaiting extension in Sotto", ">" + approved + "</time>",
+                ENVIRONMENT.toString()).doesNotContain("Approve renewal", "Grant observed in Sotto");
+    }
+
+    @Test
+    void elapsedRenewalApprovalShowsSottoObservationWithoutExtensionInstructions() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var reviewer = signIn("reviewer");
+        var current = Instant.parse("2027-01-15T16:30:00Z");
+        var approved = Instant.parse("2027-01-16T16:00:00Z");
+        var observed = Instant.parse("2027-01-17T17:00:00.123456Z");
+        when(renewals.detail(reviewer, id)).thenReturn(new RenewalRequests.Detail(ORG, "env", "Payments",
+                "requester", "Approved", 19L, 2L, current, approved, approved, null, ENVIRONMENT,
+                false, false, false, List.of(), "scheduled", 20L, 0L, observed, true, RequestReviewPolicy.DEFAULT));
+
+        assertThat(page("/renewals/" + id)).contains("The approved deadline has passed.", "Grant observed in Sotto",
+                "<dt>Observed status</dt><dd>scheduled</dd>",
+                "<dt>Observed grant generation</dt><dd>20</dd>",
+                "<dt>Observed deadline revision</dt><dd>0</dd>",
+                "<time datetime=\"" + observed + "\">" + observed + "</time>")
+                .doesNotContain("Awaiting extension in Sotto", "Open environment in Sotto");
+    }
+
+    @Test
+    void staleRenewalDecisionRedirectsWithAStatusNotice() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var reviewer = signIn("reviewer");
+        var detail = "/renewals/" + id;
+        when(renewals.act(reviewer, id, AccessRequests.Action.DECLINE, null)).thenReturn(false);
+        mvc.perform(post(detail + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED).param("action", "decline"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", detail))
+                .andExpect(flash().attribute("renewalNotice", "Access skipped your action because the renewal had already changed."));
+        verify(renewals).act(reviewer, id, AccessRequests.Action.DECLINE, null);
     }
 
     private static SottoIdentity signIn(String user) {

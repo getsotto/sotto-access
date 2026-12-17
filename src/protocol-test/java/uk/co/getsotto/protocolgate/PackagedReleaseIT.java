@@ -20,7 +20,7 @@ import static uk.co.getsotto.protocolgate.PackagedAccessFixture.*;
 
 class PackagedReleaseIT {
     private static final int BASELINE_SCHEMA = 10;
-    private static final int CANDIDATE_SCHEMA = 12;
+    private static final int CANDIDATE_SCHEMA = 13;
 
     @ParameterizedTest
     @CsvSource({"sotto.release.image,true", "sotto.release.previous,false"})

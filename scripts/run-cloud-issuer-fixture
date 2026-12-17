@@ -19,6 +19,8 @@ def run():
     os.umask(0o077)
     (directory / "cloud-db").write_text(url)
     env = dict(os.environ)
+    if (directory / "workflow-api").is_file():
+        env["SOTTO_ACCESS_WORKFLOW_DELEGATION"] = "1"
     env["SOTTO_ACCESS_SETUP_CALLBACK_URL"] = env["SOTTO_ACCESS_CALLBACK_URL"].removesuffix(
         "/login/oauth2/code/sotto") + "/access/setup"
     cloud_requested = directory / "cloud-requested"

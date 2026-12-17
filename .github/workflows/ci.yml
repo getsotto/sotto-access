@@ -93,6 +93,11 @@ jobs:
           scripts/check-release-image --cloud
           scripts/run-protocol-gate --cloud-image "$fixture" "$caddy"
           scripts/run-protocol-gate --cloud-restore "$fixture" "$caddy"
+          workflow_revision=$(cat contracts/workflow/sotto-revision)
+          [[ "$workflow_revision" =~ ^[0-9a-f]{40}$ ]]
+          git -C "$fixture" fetch --no-tags --depth=1 https://github.com/getsotto/sotto.git "$workflow_revision"
+          git -C "$fixture" checkout --detach FETCH_HEAD
+          scripts/run-protocol-gate --workflow "$fixture" "$caddy"
           test "$(docker image inspect --format '{{.Id}}' "$ACCESS_IMAGE")" = "$candidate_id"
           candidate="$RUNNER_TEMP/access-cloud-candidate"
           scripts/export-cloud-candidate "$candidate_id" "$candidate"
