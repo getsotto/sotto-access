@@ -119,6 +119,23 @@ class RequestReviewNavigationTest {
                 "completed?page=1", "completed?page=3");
     }
 
+    @Test
+    void openListDistinguishesApprovalFromAnActualGrant() throws Exception {
+        var requester = signIn("requester");
+        var pending = new AccessRequests.OwnEntry(UUID.randomUUID(), "Docs", "docs", "Pending", Instant.EPOCH);
+        var approved = new AccessRequests.OwnEntry(id, "Billing", "billing", "Approved", Instant.EPOCH);
+        var fulfilled = new AccessRequests.OwnEntry(id, "Billing", "billing", "Fulfilled", Instant.EPOCH);
+        when(requests.ownRequests(requester, ORG, 1, false))
+                .thenReturn(new AccessRequests.OwnPage(List.of(pending, approved), false));
+        when(requests.ownRequests(requester, ORG, 1, true))
+                .thenReturn(new AccessRequests.OwnPage(List.of(fulfilled), false));
+
+        var path = "/orgs/" + ORG + "/my-requests";
+        assertThat(page(path)).contains("<span>Pending</span>", "<span>Approved · grant not yet confirmed in Sotto</span>",
+                "href=\"" + history + "\"");
+        assertThat(page(path + "/completed")).contains("<span>Fulfilled</span>").doesNotContain("grant not yet confirmed in Sotto");
+    }
+
     @ParameterizedTest
     @CsvSource({"/my-requests, 1, ''", "/my-requests, 2, ?page=2",
             "/my-requests/completed, 1, ''", "/my-requests/completed, 2, ?page=2"})
