@@ -61,11 +61,21 @@ class TemporaryAccessRenewalsIT {
                 var initialPage = SETUP.resolve("/orgs/" + org + "/environments/" + initialEnvironment);
                 db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, ?, ?)",
                         FIXTURE.issuer().toString(), org, initialEnvironment, "Synthetic initial request");
-                db.update("""
-                        INSERT INTO environment_review_policies
-                            (issuer, org_id, env_id, version, author_id, reviewer_threshold)
-                        VALUES (?, ?, ?, 1, ?, 2)
-                        """, FIXTURE.issuer().toString(), org, initialEnvironment, owner.identity().userId());
+                String issuerId = FIXTURE.issuer().toString();
+                URI groups = SETUP.resolve("/orgs/" + org + "/reviewer-groups");
+                var newGroup = signInAt(ownerWeb, owner, groups);
+                String remainingMembers = owner.identity().userId() + "\n" + secondReviewer.identity().userId();
+                String allMembers = remainingMembers + "\n" + formerReviewer.identity().userId();
+                assertThat(editGroup(ownerWeb, groups, newGroup.body(), null, "save", allMembers).statusCode())
+                        .isEqualTo(303);
+                UUID group = db.queryForObject("SELECT group_id FROM reviewer_groups WHERE issuer = ? AND org_id = ?",
+                        UUID.class, issuerId, org);
+                URI initialPolicy = URI.create(initialPage + "/review-policy");
+                var initialEdit = request(ownerWeb, initialPolicy, null);
+                assertThat(editPolicy(ownerWeb, initialPolicy, initialEdit.body(), "save", "", 2, group).statusCode())
+                        .isEqualTo(303);
+                db.update("INSERT INTO notification_preferences (issuer, org_id, user_id) VALUES (?, ?, ?)",
+                        issuerId, org, formerReviewer.identity().userId());
                 var initialForm = signInAt(requesterWeb, requester, initialPage);
                 var initial = postForm(requesterWeb, URI.create(initialPage + "/requests"),
                         "policyVersion=1&_csrf=" + encode(csrf(initialForm.body())));
@@ -75,9 +85,19 @@ class TemporaryAccessRenewalsIT {
                 var formerReview = signInAt(formerWeb, formerReviewer, initialDetail);
                 assertThat(approve(formerWeb, initialDetail, formerReview.body(), null)).isEqualTo(303);
                 assertThat(initialState(db, initialId)).isEqualTo("Pending");
-                call(api, URI.create(members + "/" + formerReviewer.identity().userId()), "POST", owner.cookie(),
-                        "{\"role\":\"member\"}", 200);
-                var ownerReview = signInAt(ownerWeb, owner, initialDetail);
+                URI notifications = SETUP.resolve("/orgs/" + org + "/notifications");
+                assertThat(request(formerWeb, notifications, null).body()).contains(initialId.toString());
+
+                var groupForm = request(ownerWeb, URI.create(groups + "?groupId=" + group), null);
+                assertThat(editGroup(ownerWeb, groups, groupForm.body(), group, "preview", remainingMembers).statusCode())
+                        .isEqualTo(200);
+                assertThat(editGroup(ownerWeb, groups, groupForm.body(), group, "save", remainingMembers).statusCode())
+                        .isEqualTo(303);
+                URI queue = SETUP.resolve("/orgs/" + org + "/reviews");
+                assertThat(request(formerWeb, queue, null).body()).doesNotContain("Synthetic initial request");
+                assertThat(request(formerWeb, notifications, null).body()).doesNotContain(initialId.toString());
+                assertThat(approve(formerWeb, initialDetail, formerReview.body(), null)).isIn(403, 404);
+                var ownerReview = request(ownerWeb, initialDetail, null);
                 assertThat(approve(ownerWeb, initialDetail, ownerReview.body(), null)).isEqualTo(303);
                 assertThat(initialState(db, initialId)).isEqualTo("Pending");
                 var independentReview = signInAt(secondWeb, secondReviewer, initialDetail);
@@ -108,10 +128,10 @@ class TemporaryAccessRenewalsIT {
                 var form = request(requesterWeb, intake, null);
                 URI editor = URI.create(page + "/review-policy");
                 var edit = request(ownerWeb, editor, null);
-                var preview = editPolicy(ownerWeb, editor, edit.body(), "preview", "Link the Development ticket.", 2);
+                var preview = editPolicy(ownerWeb, editor, edit.body(), "preview", "Link the Development ticket.", 2, group);
                 assertThat(preview.statusCode()).isEqualTo(200);
                 assertThat(preview.body()).contains("Link the Development ticket.");
-                assertThat(editPolicy(ownerWeb, editor, edit.body(), "save", "Link the Development ticket.", 2).statusCode())
+                assertThat(editPolicy(ownerWeb, editor, edit.body(), "save", "Link the Development ticket.", 2, group).statusCode())
                         .isEqualTo(303);
                 Instant agreed = first.plusSeconds(600);
                 var stale = postForm(requesterWeb, intake, "policyVersion=0&grantGeneration=" + generation
@@ -126,7 +146,7 @@ class TemporaryAccessRenewalsIT {
                 URI detail = SETUP.resolve(location(submitted));
                 UUID id = UUID.fromString(detail.getPath().substring(detail.getPath().lastIndexOf('/') + 1));
                 edit = request(ownerWeb, editor, null);
-                assertThat(editPolicy(ownerWeb, editor, edit.body(), "save", "Include the incident reference.", 2).statusCode())
+                assertThat(editPolicy(ownerWeb, editor, edit.body(), "save", "Include the incident reference.", 2, group).statusCode())
                         .isEqualTo(303);
                 var policyHistory = request(ownerWeb, editor, null);
                 assertThat(policyHistory.body()).contains("Link the Development ticket.", "Include the incident reference.");
@@ -180,10 +200,23 @@ class TemporaryAccessRenewalsIT {
 
     private static java.net.http.HttpResponse<String> editPolicy(java.net.http.HttpClient browser, URI editor,
             String form, String action, String instructions, int threshold) throws Exception {
+        return editPolicy(browser, editor, form, action, instructions, threshold, null);
+    }
+
+    private static java.net.http.HttpResponse<String> editPolicy(java.net.http.HttpClient browser, URI editor,
+            String form, String action, String instructions, int threshold, UUID group) throws Exception {
         return postForm(browser, editor, "action=" + action + "&instructions=" + encode(instructions)
+                + (group == null ? "" : "&reviewerGroupId=" + group)
                 + "&reviewerThreshold=" + threshold
                 + "&attempt=" + field(form, "attempt") + "&publicationVersion=" + field(form, "publicationVersion")
                 + "&version=" + field(form, "version") + "&_csrf=" + encode(csrf(form)));
+    }
+
+    private static java.net.http.HttpResponse<String> editGroup(java.net.http.HttpClient browser, URI groups,
+            String form, UUID group, String action, String members) throws Exception {
+        return postForm(browser, groups, "action=" + action + "&label=Development+reviewers&memberIds=" + encode(members)
+                + (group == null ? "" : "&groupId=" + group) + "&attempt=" + field(form, "attempt")
+                + "&_csrf=" + encode(csrf(form)));
     }
 
     private static String field(String form, String name) {
