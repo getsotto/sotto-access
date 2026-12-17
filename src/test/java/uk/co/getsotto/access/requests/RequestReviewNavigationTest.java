@@ -787,6 +787,26 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void reviewerCanTellRequestsForEnvironmentsWithTheSameLabelApart() throws Exception {
+        var reviewer = signIn("reviewer");
+        var liveRequest = UUID.randomUUID();
+        var testRequest = UUID.randomUUID();
+        when(requests.detail(reviewer, liveRequest)).thenReturn(detail("Payments", "Pending", false, "payments-live"));
+        when(requests.detail(reviewer, testRequest)).thenReturn(detail("Payments", "Pending", false, "payments-test"));
+
+        var cases = List.of(
+                new String[] {liveRequest.toString(), "payments-live", "payments-test"},
+                new String[] {testRequest.toString(), "payments-test", "payments-live"});
+        for (var c : cases) {
+            var html = page("/requests/" + c[0]);
+            assertThat(html).contains("<h1>Payments</h1>")
+                    .containsSubsequence("<dt>Sotto environment ID</dt>", ">" + c[1] + "</dd>",
+                            "action=\"/requests/" + c[0] + "/actions\"", "Approve request")
+                    .doesNotContain(">" + c[2] + "</dd>");
+        }
+    }
+
+    @Test
     void requestReasonExposesOnlyCurrentValidationFeedback() throws Exception {
         var requester = signIn("requester");
         var path = "/orgs/" + ORG + "/environments/env";
@@ -1370,6 +1390,12 @@ class RequestReviewNavigationTest {
         return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
                 List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null, null)), mine, false,
                 ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env");
+    }
+
+    private static AccessRequests.Detail detail(String label, String state, boolean mine, String environmentId) {
+        return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
+                List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null, null)), mine, false,
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, environmentId);
     }
 
     private String page(String path) throws Exception {
