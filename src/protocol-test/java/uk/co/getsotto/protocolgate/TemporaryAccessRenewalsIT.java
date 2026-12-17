@@ -74,6 +74,8 @@ class TemporaryAccessRenewalsIT {
                 var initialEdit = request(ownerWeb, initialPolicy, null);
                 assertThat(editPolicy(ownerWeb, initialPolicy, initialEdit.body(), "save", "", 2, group).statusCode())
                         .isEqualTo(303);
+                var savedPolicy = request(ownerWeb, initialPolicy, null);
+                assertThat(savedPolicy.body()).contains("Reviewer group <span>Off</span>");
                 db.update("INSERT INTO notification_preferences (issuer, org_id, user_id) VALUES (?, ?, ?)",
                         issuerId, org, formerReviewer.identity().userId());
                 var initialForm = signInAt(requesterWeb, requester, initialPage);
@@ -93,6 +95,8 @@ class TemporaryAccessRenewalsIT {
                         .isEqualTo(200);
                 assertThat(editGroup(ownerWeb, groups, groupForm.body(), group, "save", remainingMembers).statusCode())
                         .isEqualTo(303);
+                assertThat(editGroup(ownerWeb, groups, groupForm.body(), group, "save", allMembers).statusCode())
+                        .isEqualTo(409);
                 URI queue = SETUP.resolve("/orgs/" + org + "/reviews");
                 assertThat(request(formerWeb, queue, null).body()).doesNotContain("Synthetic initial request");
                 assertThat(request(formerWeb, notifications, null).body()).doesNotContain(initialId.toString());
@@ -103,6 +107,9 @@ class TemporaryAccessRenewalsIT {
                 var independentReview = signInAt(secondWeb, secondReviewer, initialDetail);
                 assertThat(approve(secondWeb, initialDetail, independentReview.body(), null)).isEqualTo(303);
                 assertThat(initialState(db, initialId)).isEqualTo("Approved");
+                var grantHandoff = request(formerWeb, initialDetail, null);
+                assertThat(grantHandoff.statusCode()).isEqualTo(200);
+                assertThat(grantHandoff.body()).contains("Awaiting grant in Sotto");
                 assertThat(db.queryForObject("SELECT count(*) FROM access_reviewer_votes WHERE request_id = ?",
                         Integer.class, initialId)).isEqualTo(3);
 
@@ -214,8 +221,8 @@ class TemporaryAccessRenewalsIT {
 
     private static java.net.http.HttpResponse<String> editGroup(java.net.http.HttpClient browser, URI groups,
             String form, UUID group, String action, String members) throws Exception {
-        return postForm(browser, groups, "action=" + action + "&label=Development+reviewers&memberIds=" + encode(members)
-                + (group == null ? "" : "&groupId=" + group) + "&attempt=" + field(form, "attempt")
+        return postForm(browser, groups, "action=" + action + "&label=Off&memberIds=" + encode(members)
+                + (group == null ? "" : "&groupId=" + group + "&revision=" + field(form, "revision")) + "&attempt=" + field(form, "attempt")
                 + "&_csrf=" + encode(csrf(form)));
     }
 
