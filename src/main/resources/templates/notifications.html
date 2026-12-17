@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Notifications · Sotto Access</title>
+    <title th:text="|Notifications · ${org} · Sotto Access|">Notifications · Sotto Access</title>
     <link rel="stylesheet" href="/css/access.css">
     <script th:if="${inbox != null and !inbox.notices.isEmpty()}" src="/js/request-history-time.js" defer></script>
 </head>
