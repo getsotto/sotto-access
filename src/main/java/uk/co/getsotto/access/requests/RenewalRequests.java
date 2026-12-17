@@ -70,7 +70,7 @@ class RenewalRequests {
                   Instant observedEnd, boolean approvalElapsed, RequestReviewPolicy reviewPolicy, List<Vote> votes,
                   Instant myVotedEnd) {
         public boolean voteLimitReached() {
-            return votes.size() >= MAX_RECORDED_VOTES;
+            return reviewPolicy.reviewerGroupId() == null && votes.size() >= MAX_RECORDED_VOTES;
         }
 
         Detail(String org, String environment, String label, String requester, String state,
@@ -227,7 +227,7 @@ class RenewalRequests {
             connections.lockActive(member);
             Publication publication = publication(ref.org(), ref.env(), true);
             Renewal row = lookup(id, true);
-            if (!mine && !inReviewGroup(row, actor.userId())) throw new AccessRequests.Missing();
+            if (!mine && !row.state().equals("Approved") && !inReviewGroup(row, actor.userId())) throw new AccessRequests.Missing();
             Instant approvedEnd = approvedEnd(id);
             boolean approvalElapsed = row.state().equals("Approved") && approvedEnd != null
                     && !approvedEnd.isAfter(databaseNow().toInstant());
@@ -295,7 +295,7 @@ class RenewalRequests {
             var end = timestamp(existing == null ? approvedEnd : existing.end());
             requireExtension(end, row.currentEnd(), now);
             if (existing == null) {
-                if (recorded.size() >= MAX_RECORDED_VOTES) {
+                if (!grouped && recorded.size() >= MAX_RECORDED_VOTES) {
                     throw new Invalid("This renewal has reached its vote limit. The requester can withdraw and submit a new renewal.");
                 }
                 db.update("""

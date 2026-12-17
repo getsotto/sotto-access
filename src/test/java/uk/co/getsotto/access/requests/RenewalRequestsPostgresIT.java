@@ -203,6 +203,33 @@ class RenewalRequestsPostgresIT {
         assertThat(renewals.detail(requester, id).state()).isEqualTo("Approved");
     }
 
+    @Test
+    void replacementGroupReviewerCanApproveAfterFiftyDepartedVoters() {
+        var group = reviewerGroup(1, "reviewer");
+        var replacement = additionalReviewer("replacement");
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, List.of("reviewer")))
+                .thenReturn(SUFFICIENT);
+        UUID id = renewals.submit(requester, "org", "dev", EXTENDED);
+        db.update("""
+                INSERT INTO renewal_reviewer_votes (renewal_id, reviewer_id, approved_at, approved_end_at)
+                SELECT ?, 'departed-' || n, now(), ?::timestamptz FROM generate_series(1, 50) n
+                """, id, EXTENDED.toString());
+        db.update("UPDATE reviewer_group_members SET user_id = 'replacement' WHERE issuer = ? AND group_id = ?",
+                issuer, group);
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, List.of("replacement")))
+                .thenReturn(SUFFICIENT);
+
+        assertThat(renewals.detail(replacement, id).voteLimitReached()).isFalse();
+        assertThatThrownBy(() -> renewals.detail(reviewer, id)).isInstanceOf(AccessRequests.Missing.class);
+        assertThat(renewals.act(replacement, id, APPROVE, EXTENDED)).isTrue();
+        var detail = renewals.detail(reviewer, id);
+        assertThat(detail.state()).isEqualTo("Approved");
+        assertThat(detail.approvedEnd()).isEqualTo(EXTENDED);
+        assertThat(detail.generation()).isEqualTo(42L);
+        assertThat(detail.canReview()).isFalse();
+        assertThat(detail.votes()).hasSize(51);
+    }
+
     private UUID reviewerGroup(int threshold, String... members) {
         UUID group = UUID.randomUUID();
         db.update("INSERT INTO reviewer_groups (issuer, org_id, group_id, label) VALUES (?, 'org', ?, 'Reviewers')", issuer, group);

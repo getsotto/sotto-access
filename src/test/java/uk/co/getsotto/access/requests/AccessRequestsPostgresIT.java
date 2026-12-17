@@ -133,6 +133,10 @@ class AccessRequestsPostgresIT {
         authorise(second, ConnectionApi.Role.OWNER);
         when(connections.reviewerThreshold(org, attempt, "env", actor.userId(), 1, List.of("first", "second")))
                 .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        var now = Instant.now();
+        var notifications = reminders(now.plus(Duration.ofDays(2)), true);
+        notifications.setEnabled(first, org, true);
+        notifications.setEnabled(second, org, true);
         UUID id = requests.submit(actor, org, "env", null).open().id();
         assertThatThrownBy(() -> requests.workflowAct(first, id, UUID.randomUUID(), APPROVE, "Pending", null))
                 .isInstanceOfSatisfying(AccessRequests.WorkflowConflict.class,
@@ -140,6 +144,8 @@ class AccessRequestsPostgresIT {
         db.update("DELETE FROM reviewer_group_members WHERE (issuer, org_id, group_id, user_id) = (?, ?, ?, 'first')",
                 actor.issuer(), org, group);
 
+        assertThat(notifications.inbox(first, org, 1).notices()).isEmpty();
+        assertThat(notifications.inbox(second, org, 1).notices()).hasSize(1);
         assertThat(requests.workflowQueue(first, org, null, false).entries()).isEmpty();
         assertThat(requests.workflowQueue(second, org, null, false).entries()).extracting(AccessRequests.QueueEntry::id)
                 .containsExactly(id);
@@ -155,6 +161,17 @@ class AccessRequestsPostgresIT {
                 .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
         assertThat(requests.act(second, id, APPROVE, null)).isTrue();
         assertThat(requests.detail(actor, id).request().state()).isEqualTo("Approved");
+        assertThat(requests.detail(first, id).request().state()).isEqualTo("Approved");
+        assertThat(requests.detail(first, id).canReview()).isFalse();
+        assertThat(requests.awaitingGrant(first, org, 1).entries()).extracting(AccessRequests.QueueEntry::id)
+                .containsExactly(id);
+        assertThat(requests.workflowQueue(first, org, null, true).entries()).extracting(AccessRequests.QueueEntry::id)
+                .containsExactly(id);
+        assertThat(requests.dashboard(first, org).review().awaitingGrant()).isOne();
+        db.update("UPDATE access_requests SET grant_absent_attempt = ?, next_check_at = ? WHERE id = ?",
+                attempt, java.sql.Timestamp.from(now.plus(Duration.ofDays(3))), id);
+        assertThat(notifications.inbox(first, org, 1).grantDigest().count()).isOne();
+
     }
 
     @Test
@@ -265,6 +282,37 @@ class AccessRequestsPostgresIT {
         var pending = requests.detail(actor, id);
         assertThat(pending.reviewProgress().votes()).hasSize(50);
         assertThat(pending.reviewProgress().limitGuidance()).contains("withdraw and submit again");
+    }
+
+    @Test
+    void replacementGroupReviewerCanVoteAfterFiftyDepartedVoters() throws Exception {
+        UUID group = UUID.randomUUID();
+        db.update("INSERT INTO reviewer_groups (issuer, org_id, group_id, label) VALUES (?, ?, ?, 'Payments')",
+                actor.issuer(), org, group);
+        db.update("INSERT INTO reviewer_group_members VALUES (?, ?, ?, 'first'), (?, ?, ?, 'second')",
+                actor.issuer(), org, group, actor.issuer(), org, group);
+        db.update("""
+                INSERT INTO environment_review_policies
+                    (issuer, org_id, env_id, version, reviewer_threshold, author_id, reviewer_group_id)
+                VALUES (?, ?, 'env', 1, 2, 'owner', ?)
+                """, actor.issuer(), org, group);
+        var first = new SottoIdentity(actor.issuer(), "first");
+        authorise(first, ConnectionApi.Role.ADMIN);
+        when(connections.reviewerThreshold(org, attempt, "env", actor.userId(), 2, List.of("first", "second")))
+                .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        when(connections.reviewerThreshold(org, attempt, "env", actor.userId(), 1, List.of("first")))
+                .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        db.update("""
+                INSERT INTO access_reviewer_votes (request_id, reviewer_id, approved_at)
+                SELECT ?, 'departed-' || n, clock_timestamp() FROM generate_series(1, 50) n
+                """, id);
+
+        assertThat(requests.act(first, id, APPROVE, null)).isTrue();
+        var pending = requests.detail(actor, id);
+        assertThat(pending.request().state()).isEqualTo("Pending");
+        assertThat(pending.reviewProgress().votes()).hasSize(51);
+        assertThat(pending.reviewProgress().limitGuidance()).isNull();
     }
 
     @Test

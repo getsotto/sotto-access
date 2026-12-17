@@ -78,9 +78,9 @@ class AccessRequests {
     record Event(String state, String actor, Instant at, String closureReason, String declineNote) {}
     record Temporary(Instant requestedEnd, Instant approvedEnd, String status, Instant recordedEnd) {}
     record Vote(String reviewer, Instant at, Instant approvedEnd) {}
-    record ReviewProgress(int required, List<Vote> votes) {
+    record ReviewProgress(int required, List<Vote> votes, boolean grouped) {
         public String limitGuidance() {
-            return votes.size() >= MAX_REVIEWER_VOTES
+            return !grouped && votes.size() >= MAX_REVIEWER_VOTES
                     ? "This request has reached the approval vote limit. If it cannot be finalised, withdraw and submit again."
                     : null;
         }
@@ -498,7 +498,7 @@ class AccessRequests {
                     var ownVote = existing.stream().filter(vote -> vote.reviewer().equals(actor.userId())).findFirst();
                     Instant end = approved == null ? null : approved.toInstant();
                     if (ownVote.isPresent() && !Objects.equals(ownVote.get().approvedEnd(), end)) return null;
-                    if (ownVote.isEmpty() && existing.size() >= MAX_REVIEWER_VOTES) return null;
+                    if (ownVote.isEmpty() && groupMembers == null && existing.size() >= MAX_REVIEWER_VOTES) return null;
                     boolean recorded = ownVote.isEmpty() && recordVote(id, actor.userId(), decisionAt, approved);
                     if (hasQuorum(id, member, ref, reviewPolicy.reviewerThreshold(), end, groupMembers)) {
                         decisionAt = databaseNow();
@@ -610,7 +610,7 @@ class AccessRequests {
                 JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
                 WHERE
                 """ + ORGANISATION_SCOPE + " AND r.state = ? AND " + OTHER_REQUEST
-                + " AND " + UNEXPIRED_APPROVAL + " AND " + ReviewerGroupRouting.visibleToReviewer("p.reviewer_group_id")
+                + " AND " + UNEXPIRED_APPROVAL + " AND " + reviewOrGrantRouting()
                 + seek(after, ">") + """
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
                 """;
@@ -709,9 +709,13 @@ class AccessRequests {
         });
     }
 
+    private static String reviewOrGrantRouting() {
+        return "(r.state = 'Approved' OR " + ReviewerGroupRouting.visibleToReviewer("p.reviewer_group_id") + ")";
+    }
+
     private Outstanding outstanding(Member member, String user, String relationship) {
         boolean reviewing = relationship.equals(OTHER_REQUEST);
-        String routing = reviewing ? " AND " + ReviewerGroupRouting.visibleToReviewer("p.reviewer_group_id") : "";
+        String routing = reviewing ? " AND " + reviewOrGrantRouting() : "";
         Object[] parameters = reviewing
                 ? new Object[]{member.issuer(), member.org(), member.activeAttempt(), user, user}
                 : new Object[]{member.issuer(), member.org(), member.activeAttempt(), user};
@@ -767,7 +771,7 @@ class AccessRequests {
                     """, rs -> rs.next() ? new Request(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), RequestReviewPolicy.readWithGroup(rs, 5)) : null,
                     actor.issuer(), ref.org(), id, ref.requester(), viewer.activeAttempt());
             if (request == null) throw new Missing();
-            if (!mine) {
+            if (!mine && !request.state().equals("Approved")) {
                 var groupMembers = ReviewerGroupRouting.members(db, actor.issuer(), ref.org(),
                         request.reviewPolicy().reviewerGroupId(), false);
                 if (groupMembers != null && !groupMembers.contains(actor.userId())) throw new Missing();
@@ -793,7 +797,8 @@ class AccessRequests {
             boolean approvalElapsed = request.state().equals("Approved") && temporary != null && temporary.approvedEnd() != null
                     && !temporary.approvedEnd().isAfter(databaseNow().toInstant());
             int required = request.reviewPolicy().reviewerThreshold();
-            var progress = required > 1 ? new ReviewProgress(required, votes(id)) : null;
+            var progress = required > 1
+                    ? new ReviewProgress(required, votes(id), request.reviewPolicy().reviewerGroupId() != null) : null;
             return new Detail(request, history, mine, viewer.needsReviewer() && request.state().equals("Pending"),
                     organisation.resolve("environments/" + ref.env()), organisation.resolve("members"), policy, ref.org(),
                     ref.env(), temporary, temporaryAvailable, approvalElapsed, progress);
