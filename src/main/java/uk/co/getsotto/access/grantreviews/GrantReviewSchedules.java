@@ -99,7 +99,7 @@ public class GrantReviewSchedules {
                     SELECT s.issuer, s.org_id, s.active_attempt, s.interval_days, s.next_due_at
                     FROM grant_review_schedules s
                     JOIN available_organisation_connections c USING (issuer, org_id, active_attempt)
-                    WHERE s.issuer = ? AND s.next_due_at <= ? AND NOT c.purge_confirmed AND c.next_lifecycle_check IS NULL
+                    WHERE s.issuer = ? AND s.next_due_at <= ? AND NOT c.purge_confirmed
                     ORDER BY s.next_due_at, s.issuer, s.org_id LIMIT 100
                     FOR SHARE OF c SKIP LOCKED FOR UPDATE OF s SKIP LOCKED
                     """, (rs, row) -> new Due(rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class),
