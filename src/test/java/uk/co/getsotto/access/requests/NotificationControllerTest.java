@@ -1,8 +1,21 @@
 package uk.co.getsotto.access.requests;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.thymeleaf.spring6.SpringTemplateEngine;
+import org.thymeleaf.spring6.view.ThymeleafViewResolver;
+import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import uk.co.getsotto.access.identity.SottoIdentity;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,11 +23,63 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class NotificationControllerTest {
     private final SottoIdentity actor = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
     private final RequestNotifications notifications = mock(RequestNotifications.class);
     private final NotificationController controller = new NotificationController(notifications);
+
+    @AfterEach
+    void clearIdentity() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void eachRequestLinkNamesItsOwnTime() throws Exception {
+        var first = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        var second = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        var approved = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        var declined = UUID.fromString("00000000-0000-0000-0000-000000000004");
+        when(notifications.inbox(actor, "org", 1)).thenReturn(new RequestNotifications.Inbox(true, List.of(
+                new RequestNotifications.Notice(first, "Pending", Instant.parse("2026-12-14T09:00:00Z")),
+                new RequestNotifications.Notice(second, "Pending", Instant.parse("2026-12-14T08:30:00Z")),
+                new RequestNotifications.Notice(approved, "Approved", Instant.parse("2026-12-13T17:05:00Z")),
+                new RequestNotifications.Notice(declined, "Declined", Instant.parse("2026-12-12T23:59:00Z"))),
+                false, null));
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(actor, null, List.of()));
+
+        var page = views().perform(get("/orgs/org/notifications")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        var links = Pattern.compile("<a href=\"(/requests/[^\"]+)\">(.*?)</a>", Pattern.DOTALL).matcher(page)
+                .results().map(link -> link.group(1) + " " + link.group(2).replaceAll("<[^>]+>", "").replaceAll("\\s+", " "))
+                .toList();
+        assertThat(links).containsExactly(
+                "/requests/" + first + " New request to review · 14 Dec 2026, 09:00 UTC",
+                "/requests/" + second + " New request to review · 14 Dec 2026, 08:30 UTC",
+                "/requests/" + approved + " Your request was approved · 13 Dec 2026, 17:05 UTC",
+                "/requests/" + declined + " Your request was declined · 12 Dec 2026, 23:59 UTC");
+        assertThat(Pattern.compile("<time ").matcher(page).results().count()).isEqualTo(4);
+    }
+
+    private MockMvc views() {
+        var templates = new ClassLoaderTemplateResolver();
+        templates.setPrefix("templates/");
+        templates.setSuffix(".html");
+        var engine = new SpringTemplateEngine();
+        engine.setTemplateResolver(templates);
+        var views = new ThymeleafViewResolver();
+        views.setTemplateEngine(engine);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setViewResolvers(views)
+                .build();
+        views.setApplicationContext(mvc.getDispatcherServlet().getWebApplicationContext());
+        return mvc;
+    }
 
     @Test
     void databaseReadFailureKeepsTheOptOutFormAvailable() {
