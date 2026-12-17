@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.requests;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.io.IOException;
 import java.util.Set;
 import java.util.UUID;
@@ -45,7 +46,8 @@ class WorkflowActionController {
     }
 
     record ErrorBody(String error) {}
-    record ConflictBody(String error, String currentState) {}
+    record ConflictBody(String error, String currentState,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String browserPath) {}
     private static final class UnsupportedVersion extends RuntimeException {}
 
     @PostMapping("/orgs/{org}/environments/{env}/requests")
@@ -139,8 +141,9 @@ class WorkflowActionController {
     ResponseEntity<ErrorBody> invalid() { return error(400, "invalid_request"); }
 
     @ExceptionHandler(AccessRequests.WorkflowConflict.class)
-    ResponseEntity<ConflictBody> conflict(AccessRequests.WorkflowConflict conflict) {
-        return ResponseEntity.status(409).body(new ConflictBody("conflict", conflict.state()));
+    ResponseEntity<ConflictBody> conflict(AccessRequests.WorkflowConflict conflict, HttpServletRequest request) {
+        String path = conflict.browserPath() == null ? null : request.getContextPath() + conflict.browserPath();
+        return ResponseEntity.status(409).body(new ConflictBody("conflict", conflict.state(), path));
     }
 
     private static ResponseEntity<ErrorBody> error(int status, String code) {

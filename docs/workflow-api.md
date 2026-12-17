@@ -36,9 +36,10 @@ For the paired development gate, check out Sotto at the revision in `contracts/w
 
 Actions are off by default. Access requires both `access.workflow-api.enabled=true` and
 `access.workflow-actions.enabled=true`, organisation connections, and a separately consented
-Sotto `workflow:act` delegation. The first issuer release supports `workflow:read`. Issuing action
-delegation is a separate step before these endpoints can serve the CLI. Keep normal browser actions
-available during a rollout or pause.
+Sotto `workflow:act` delegation. On the candidate issuer, set
+`SOTTO_ACCESS_WORKFLOW_DELEGATION=1` and
+`SOTTO_ACCESS_WORKFLOW_ACTION_DELEGATION=1`. Keep normal browser actions
+available during a rollout or pause. [Issuer setup](https://github.com/getsotto/sotto/blob/3579a8687cf7625d5d85101f064ecff1845ce452/deploy/ACCESS-ISSUER.md#delegate-workflow-access-to-the-access-cli) · [Client qualification](workflow-client-qualification.md)
 
 Send a UUID in `Idempotency-Key` on each POST. Reuse the same key and payload if the response
 is lost. A successful retry returns the original request ID and result state after checking current
