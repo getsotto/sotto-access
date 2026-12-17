@@ -42,10 +42,15 @@ class GrantReviewController {
     }
 
     @GetMapping
-    String show(@PathVariable String org, @AuthenticationPrincipal SottoIdentity actor, Model model) {
+    String show(@PathVariable String org, @AuthenticationPrincipal SottoIdentity actor,
+            @RequestParam(defaultValue = "1") int page, Model model) {
         model.addAttribute("org", org);
-        model.addAttribute("page", schedules.page(actor, org));
+        model.addAttribute("page", schedules.page(actor, org, page));
         return "grant-review-schedule";
+    }
+
+    private String show(String org, SottoIdentity actor, Model model) {
+        return show(org, actor, 1, model);
     }
 
     @PostMapping(consumes = "application/x-www-form-urlencoded")

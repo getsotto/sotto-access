@@ -21,9 +21,11 @@ import uk.co.getsotto.access.sotto.ConnectionApi.Role;
 @Service
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 public class GrantReviewSchedules {
+    private static final int PAGE_SIZE = 20;
+
     public record Schedule(int intervalDays, OffsetDateTime nextDueAt) {}
     public record Campaign(UUID id, OffsetDateTime scheduledFor, String state) {}
-    public record Page(UUID attempt, Schedule schedule, List<Campaign> campaigns) {
+    public record Page(UUID attempt, Schedule schedule, List<Campaign> campaigns, int number, boolean hasOlder) {
         public List<Campaign> waitingCampaigns() {
             return campaigns.stream().filter(campaign -> "WaitingOwnerAuthorisation".equals(campaign.state())).toList();
         }
@@ -46,6 +48,12 @@ public class GrantReviewSchedules {
     }
 
     public Page page(SottoIdentity actor, String org) {
+        return page(actor, org, 1);
+    }
+
+    public Page page(SottoIdentity actor, String org, int number) {
+        if (number < 1) throw new IllegalArgumentException("Invalid schedule page.");
+        long offset = (number - 1L) * PAGE_SIZE;
         Member owner = requireOwner(actor, org);
         return transaction.execute(tx -> {
             connections.lockActive(owner);
@@ -57,10 +65,12 @@ public class GrantReviewSchedules {
             var campaigns = db.query("""
                     SELECT id, scheduled_for, state FROM grant_review_campaigns
                     WHERE (issuer, org_id, active_attempt) = (?, ?, ?)
-                    ORDER BY scheduled_for DESC LIMIT 20
+                    ORDER BY scheduled_for DESC LIMIT ? OFFSET ?
                     """, (rs, row) -> new Campaign(rs.getObject(1, UUID.class), rs.getObject(2, OffsetDateTime.class), rs.getString(3)),
-                    owner.issuer(), org, owner.activeAttempt());
-            return new Page(owner.activeAttempt(), schedules.isEmpty() ? null : schedules.getFirst(), campaigns);
+                    owner.issuer(), org, owner.activeAttempt(), PAGE_SIZE + 1, offset);
+            boolean hasOlder = campaigns.size() > PAGE_SIZE;
+            return new Page(owner.activeAttempt(), schedules.isEmpty() ? null : schedules.getFirst(),
+                    List.copyOf(campaigns.subList(0, Math.min(PAGE_SIZE, campaigns.size()))), number, hasOlder);
         });
     }
 

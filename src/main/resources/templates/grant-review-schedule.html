@@ -26,8 +26,9 @@
                                 th:text="${#temporals.format(page.schedule.nextDueAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
     </p>
     <section>
-        <h2>Recent campaigns</h2>
-        <p th:if="${page.campaigns.isEmpty()}">No campaigns have been scheduled yet.</p>
+        <h2>Campaigns</h2>
+        <p th:if="${page.campaigns.isEmpty()}"
+           th:text="${page.number == 1 ? 'No campaigns have been scheduled yet.' : 'No campaigns on this page.'}"></p>
         <ul th:unless="${page.campaigns.isEmpty()}">
             <li th:each="campaign : ${page.campaigns}">
                 <a th:href="@{/orgs/{org}/grant-reviews/{campaign}(org=${org},campaign=${campaign.id})}">Open campaign</a>
@@ -40,6 +41,12 @@
                                     th:text="${#temporals.format(campaign.scheduledFor, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
             </li>
         </ul>
+        <nav aria-label="Campaign pages" th:if="${page.number > 1 or page.hasOlder}">
+            <a th:if="${page.number > 1}"
+               th:href="@{/orgs/{org}/grant-reviews(org=${org},page=${page.number - 1})}">Newer campaigns</a>
+            <a th:if="${page.hasOlder}"
+               th:href="@{/orgs/{org}/grant-reviews(org=${org},page=${page.number + 1L})}">Older campaigns</a>
+        </nav>
     </section>
 </main>
 </body>

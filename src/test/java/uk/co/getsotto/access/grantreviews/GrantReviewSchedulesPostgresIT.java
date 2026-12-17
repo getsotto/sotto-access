@@ -109,6 +109,27 @@ class GrantReviewSchedulesPostgresIT {
     }
 
     @Test
+    void olderCampaignsRemainReachableAfterTheFirstPageFills() {
+        var service = at(START);
+        service.configure(owner, "org", attempt, 1, true);
+        for (int day = 1; day <= 21; day++) {
+            at(START.plusDays(day)).createDueCampaigns();
+        }
+
+        var newest = service.page(owner, "org");
+        assertThat(newest.campaigns()).hasSize(20);
+        assertThat(newest.campaigns().getFirst().scheduledFor()).isEqualTo(START.plusDays(21));
+        assertThat(newest.campaigns().getLast().scheduledFor()).isEqualTo(START.plusDays(2));
+        assertThat(newest.hasOlder()).isTrue();
+
+        var older = service.page(owner, "org", 2);
+        assertThat(older.campaigns()).singleElement()
+                .extracting(GrantReviewSchedules.Campaign::scheduledFor).isEqualTo(START.plusDays(1));
+        assertThat(older.hasOlder()).isFalse();
+        assertThat(service.page(owner, "org", 3).campaigns()).isEmpty();
+    }
+
+    @Test
     void replacementConnectionDoesNotInheritAnEnabledSchedule() {
         at(START).configure(owner, "org", attempt, 7, true);
         db.update("UPDATE organisation_connections SET active_attempt = ? WHERE issuer = ?", UUID.randomUUID(), issuer);

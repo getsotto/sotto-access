@@ -26,6 +26,8 @@ class LoginBoundaryTest {
     void permitsLocalMyRequestsReturnsWithPagination() {
         assertThat(LoginBoundary.allowed("/orgs/test-org/dashboard")).isTrue();
         assertThat(LoginBoundary.allowed("/orgs/test-org/dashboard?page=2")).isFalse();
+        assertThat(LoginBoundary.allowed("/orgs/test-org/grant-reviews?page=2")).isTrue();
+        assertThat(LoginBoundary.allowed("/orgs/test-org/grant-reviews?page=0")).isFalse();
         assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests")).isTrue();
         assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests/completed?page=2")).isTrue();
         assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests/completed?page=0")).isFalse();
