@@ -116,6 +116,7 @@ class SottoLogin {
                         "/js/request-reason.js").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/orgs/{org}/connection", "/orgs/{org}/reviewer-groups", "/orgs/{org}/grant-reviews",
                         "/orgs/{org}/grant-reviews/{campaign}", "/orgs/{org}/grant-reviews/{campaign}/authorise",
+                        "/orgs/{org}/grant-reviews/{campaign}/export",
                         "/orgs/{org}/environments", "/orgs/{org}/environments/{env}", "/orgs/{org}/environments/{env}/unpublish",
                         "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/environments/{env}/review-policy", "/orgs/{org}/reviews", "/orgs/{org}/reviews/next",
                         "/orgs/{org}/reviews/awaiting-grant", "/orgs/{org}/reviews/renewals",

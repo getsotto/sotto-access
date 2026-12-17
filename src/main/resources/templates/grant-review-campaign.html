@@ -29,6 +29,9 @@
     <section th:if="${view.evidence != null}">
         <h2>Inventory evidence</h2>
         <p th:text="|Collected from ${view.evidence.fetchStartedAt} to ${view.evidence.fetchFinishedAt}|"></p>
+        <p th:if="${owner and view.state == 'Completed'}">
+            <a th:href="${campaignPath + '/export'}">Download review evidence</a>
+        </p>
         <ul><li th:each="scope : ${view.scopes}" th:text="${scope.environmentId}"></li></ul>
     </section>
     <section th:unless="${awaitingAuthorisation}" th:with="inReview=${view.state == 'InReview'}">
@@ -69,7 +72,7 @@
     </section>
     <section th:if="${!removals.isEmpty()}">
         <h2>Removals awaiting Sotto confirmation</h2>
-        <p>Remove access in Sotto, then check whether the recorded grant has been removed.</p>
+        <p>Remove access in Sotto. Access checks for removal automatically. You can also check now.</p>
         <ul>
             <li th:each="removal : ${removals}">
                 <span th:text="|${removal.subject} · ${removal.environment} · grant generation ${removal.generation}|"></span>
