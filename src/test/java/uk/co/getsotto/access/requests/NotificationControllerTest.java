@@ -58,11 +58,6 @@ class NotificationControllerTest {
         SecurityContextHolder.clearContext();
     }
 
-    @AfterEach
-    void clearIdentity() {
-        SecurityContextHolder.clearContext();
-    }
-
     @Test
     void eachRequestLinkNamesItsOwnTime() throws Exception {
         var first = UUID.fromString("00000000-0000-0000-0000-000000000001");
