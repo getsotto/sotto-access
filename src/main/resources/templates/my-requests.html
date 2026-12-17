@@ -29,7 +29,7 @@
                         ? @{/requests/{id}(id=${entry.id},completedPage=${page})}
                         : (${page > 1} ? @{/requests/{id}(id=${entry.id},openPage=${page})} : @{/requests/{id}(id=${entry.id})})"
                th:text="|${entry.label} (${entry.environment})|"></a>
-            · <span th:text="${entry.state}"></span>
+            · <span th:text="${!completed and entry.state == 'Approved' ? 'Approved · awaiting grant in Sotto' : entry.state}"></span>
             · <time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
         </li>
     </ul>
