@@ -34,7 +34,9 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
     private static final Pattern LIST_PAGE_RETURN =
             Pattern.compile(REQUEST_PATH + "[?](?:" + String.join("|", LIST_PAGES) + ")=" + PAGE_NUMBER);
-    private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next)");
+    private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next|reviewer-groups)");
+    private static final Pattern REVIEWER_GROUP_EDIT = Pattern.compile(
+            ORGANISATION + "reviewer-groups[?]groupId=" + REQUEST_ID);
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + RENEWAL_PATH + "|" + ORGANISATION
                     + "(?:reviews(?:/awaiting-grant|/renewals)?|my-requests(?:/completed)?|notifications|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label|review-policy|renewals))?)?))"
@@ -47,7 +49,8 @@ final class LoginBoundary extends OncePerRequestFilter {
 
     static boolean allowed(String path) {
         if (path == null) return false;
-        if ("/".equals(path) || UNPAGINATED_ORGANISATION_PATH.matcher(path).matches()) return true;
+        if ("/".equals(path) || UNPAGINATED_ORGANISATION_PATH.matcher(path).matches()
+                || REVIEWER_GROUP_EDIT.matcher(path).matches()) return true;
         return validPage(PATH_WITH_OPTIONAL_PAGE.matcher(path)) || validPage(LIST_PAGE_RETURN.matcher(path))
                 || validPage(CATALOGUE_SEARCH_RETURN.matcher(path));
     }

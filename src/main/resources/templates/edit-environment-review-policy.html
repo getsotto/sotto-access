@@ -14,7 +14,8 @@
     <section>
         <h2>Current policy</h2>
         <p>Required approvals: <span th:text="${currentThreshold}"></span></p>
-        <p th:if="${currentInstructions == null}">Built-in policy</p>
+        <p th:if="${currentReviewerGroup}">Reviewer group <span th:text="${currentReviewerGroup}"></span></p>
+        <p th:if="${currentInstructions == null and currentReviewerGroup == null and currentThreshold == 1}">Built-in policy</p>
         <pre th:if="${currentInstructions != null}" th:text="${currentInstructions}"></pre>
     </section>
     <p id="policy-problem" th:if="${problem}" role="alert" th:text="${problem}"></p>
@@ -32,13 +33,24 @@
                th:aria-invalid="${invalidThreshold ? 'true' : null}"
                th:aria-describedby="${invalidThreshold ? 'policy-problem threshold-help' : 'threshold-help'}">
         <small id="threshold-help">Enter a number from 1 to 10. Multiple approvals require a connection to Sotto Cloud.</small>
+        <label for="reviewerGroupId">Reviewer group</label>
+        <select id="reviewerGroupId" name="reviewerGroupId" th:aria-invalid="${invalidGroup ? 'true' : null}"
+                th:aria-describedby="${invalidGroup ? 'policy-problem' : null}">
+            <option value="">All eligible reviewers</option>
+            <option th:each="group : ${groups}" th:value="${group.id}" th:selected="${group.id == reviewerGroupId}"
+                    th:text="${group.label}"></option>
+        </select>
         <button type="submit" name="action" value="preview">Preview</button>
         <button type="submit" name="action" value="save">Save policy</button>
-        <button type="submit" name="action" value="reset" formnovalidate th:if="${currentInstructions != null or currentThreshold > 1}">Reset to built-in policy</button>
+        <button type="submit" name="action" value="reset" formnovalidate th:if="${currentInstructions != null or currentThreshold > 1 or currentReviewerGroup != null}">Reset to built-in policy</button>
     </form>
     <section th:if="${preview}">
         <h2>Reviewer preview</h2>
         <p>Required approvals: <span th:text="${threshold}"></span></p>
+        <p th:each="group : ${groups}" th:if="${group.id == reviewerGroupId}">
+            Reviewer group <span th:text="${group.label}"></span>
+            · <span th:text="|${group.size} members|"></span>
+        </p>
         <pre th:text="${instructions}"></pre>
     </section>
     <section>
@@ -48,7 +60,8 @@
             <li th:each="entry : ${history}">
                 <p th:text="|Version ${entry.version} · ${entry.effectiveAt} · ${entry.author}|"></p>
                 <p>Required approvals: <span th:text="${entry.threshold}"></span></p>
-                <p th:if="${entry.instructions == null}">Reset to built-in policy</p>
+                <p th:if="${entry.reviewerGroupLabel}">Reviewer group <span th:text="${entry.reviewerGroupLabel}"></span></p>
+                <p th:if="${entry.instructions == null and entry.reviewerGroupId == null and entry.threshold == 1}">Reset to built-in policy</p>
                 <pre th:if="${entry.instructions != null}" th:text="${entry.instructions}"></pre>
             </li>
         </ol>
