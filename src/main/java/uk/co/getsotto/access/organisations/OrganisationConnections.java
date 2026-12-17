@@ -254,6 +254,14 @@ public class OrganisationConnections {
         });
     }
 
+    public ConnectionApi.InventoryObservation grantInventoryObservation(String org, UUID expectedAttempt,
+            String environment, String user) {
+        return withActive(org, (attempt, token) -> {
+            if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();
+            return sotto.grantInventoryObservation(org, token, environment, user);
+        });
+    }
+
     public boolean temporarySupported(String org, UUID expectedAttempt, String environment, String requester) {
         return withActive(org, (attempt, token) -> {
             if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();

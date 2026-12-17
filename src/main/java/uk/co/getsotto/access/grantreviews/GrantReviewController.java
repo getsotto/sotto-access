@@ -156,6 +156,11 @@ class GrantReviewController {
         return error(model, response, 400, failure.getMessage());
     }
 
+    @ExceptionHandler(GrantReviewCampaigns.StaleGrant.class)
+    String staleGrant(GrantReviewCampaigns.StaleGrant failure, Model model, HttpServletResponse response) {
+        return error(model, response, 409, failure.getMessage());
+    }
+
     @ExceptionHandler(IllegalStateException.class)
     String conflict(IllegalStateException failure, Model model, HttpServletResponse response) {
         return error(model, response, 409, "This campaign cannot be changed in its current state.");

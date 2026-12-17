@@ -150,6 +150,32 @@ public class ConnectionApi {
         return new InventoryPage(current, List.copyOf(grants), next.isNull() ? null : next.asString());
     }
 
+    public record InventoryObservation(boolean present, Long generation, Long revision) {}
+
+    public InventoryObservation grantInventoryObservation(String org, String token, String environment,
+            String user) throws SottoClient.Failure {
+        if (!identifier(environment) || !identifier(user)) throw new IllegalArgumentException("Invalid grant target");
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        var data = client.scopedGet(credential, "environments/" + environment + "/members/" + user
+                + "/grant-inventory-observation", JsonNode.class);
+        var generation = data.path("grant_generation");
+        var revision = data.path("grant_revision");
+        return switch (data.path("status").asString("")) {
+            case "present" -> {
+                if (!generation.isIntegralNumber() || !generation.canConvertToLong() || generation.asLong(-1) < 1
+                        || !revision.isIntegralNumber() || !revision.canConvertToLong() || revision.asLong(-1) < 1) {
+                    throw invalid();
+                }
+                yield new InventoryObservation(true, generation.asLong(), revision.asLong());
+            }
+            case "absent" -> {
+                if (!generation.isNull() || !revision.isNull()) throw invalid();
+                yield new InventoryObservation(false, null, null);
+            }
+            default -> throw invalid();
+        };
+    }
+
     public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }
 
     public GrantStatus grantStatus(String org, String token, String environment, String user) throws SottoClient.Failure {

@@ -18,15 +18,20 @@ import uk.co.getsotto.access.grantreviews.GrantInventoryCollector.EnvironmentInv
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.Member;
+import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.ConnectionApi;
-import uk.co.getsotto.access.sotto.ConnectionApi.DeadlineStatus;
-import uk.co.getsotto.access.sotto.ConnectionApi.GrantStatus;
 import uk.co.getsotto.access.sotto.ConnectionApi.Role;
 
 @Service
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 public class GrantReviewCampaigns {
     public enum Decision { KEEP, INVESTIGATE, REMOVE }
+
+    public static final class StaleGrant extends IllegalStateException {
+        public StaleGrant() {
+            super("The grant changed since evidence was collected. Start a new review with fresh evidence.");
+        }
+    }
 
     /** Construct only from the successful result of the trusted inventory collector. */
     public record VerifiedEvidence(String issuer, String org, UUID activeAttempt, UUID campaignId,
@@ -172,13 +177,23 @@ public class GrantReviewCampaigns {
         if (decision == null || reason == null || reason.isBlank() || reason.length() > 2000) {
             throw new IllegalArgumentException("Enter a decision and a reason of up to 2,000 characters.");
         }
+        ReviewGrant recorded = transaction.execute(tx -> decisionTarget(reviewer, actor, campaignId, grantId));
+        var observation = connections.grantInventoryObservation(org, reviewer.activeAttempt(), recorded.environment(),
+                recorded.subject());
+        if (observation == null || (observation.present()
+                && (observation.generation() == null || observation.revision() == null))) {
+            throw new MetadataUnavailable();
+        }
+        if (!observation.present() || !Long.valueOf(recorded.generation()).equals(observation.generation())
+                || !Long.valueOf(recorded.revision()).equals(observation.revision())) {
+            throw new StaleGrant();
+        }
+
         transaction.executeWithoutResult(tx -> {
-            lockCampaign(reviewer, campaignId, "InReview");
-            ReviewGrant grant = reviewGrant(campaignId, grantId);
-            if (!actor.userId().equals(grant.assignee()) || actor.userId().equals(grant.subject())) {
-                throw new AccessDeniedException("An independent assigned reviewer must decide this grant.");
+            ReviewGrant grant = decisionTarget(reviewer, actor, campaignId, grantId);
+            if (!recorded.equals(grant)) {
+                throw new IllegalStateException("The grant review changed. Reload the campaign and try again.");
             }
-            requireOpen(grant);
             var decidedAt = now();
             db.update("""
                     INSERT INTO grant_review_decisions (campaign_id, grant_id, reviewer_id, decision, reason, decided_at)
@@ -194,8 +209,32 @@ public class GrantReviewCampaigns {
         });
     }
 
+    private ReviewGrant decisionTarget(Member reviewer, SottoIdentity actor, UUID campaignId, String grantId) {
+        lockCampaign(reviewer, campaignId, "InReview");
+        ReviewGrant grant = reviewGrant(campaignId, grantId);
+        if (!actor.userId().equals(grant.assignee()) || actor.userId().equals(grant.subject())) {
+            throw new AccessDeniedException("An independent assigned reviewer must decide this grant.");
+        }
+        requireOpen(grant);
+        return grant;
+    }
+
     public record RemovalItem(String grantId, String subject, String environment, long generation) {}
-    private record PendingRemoval(String subject, String environment, long generation) {}
+    private record PendingRemoval(UUID campaignId, String grantId, String issuer, String org, UUID attempt,
+                                  String subject, String environment, long generation, long revision) {}
+
+    private List<PendingRemoval> findPendingRemovals(String filter, Object... parameters) {
+        return db.query("""
+                SELECT p.campaign_id, p.grant_id, c.issuer, c.org_id, c.active_attempt,
+                       p.subject_id, p.environment_id, p.generation, p.revision
+                FROM grant_review_pending_removals p
+                JOIN grant_review_campaigns c ON c.id = p.campaign_id
+                JOIN available_organisation_connections a
+                    USING (issuer, org_id, active_attempt)
+                """ + filter, (rs, row) -> new PendingRemoval(rs.getObject(1, UUID.class), rs.getString(2),
+                rs.getString(3), rs.getString(4), rs.getObject(5, UUID.class), rs.getString(6), rs.getString(7),
+                rs.getLong(8), rs.getLong(9)), parameters);
+    }
 
     public List<RemovalItem> pendingRemovals(SottoIdentity actor, String org, UUID campaignId) {
         Member owner = requireReviewer(actor, org, true);
@@ -213,30 +252,46 @@ public class GrantReviewCampaigns {
         Member owner = requireReviewer(actor, org, true);
         PendingRemoval pending = transaction.execute(tx -> {
             lockCampaign(owner, campaignId, null);
-            return db.query("""
-                    SELECT subject_id, environment_id, generation FROM grant_review_pending_removals
-                    WHERE campaign_id = ? AND grant_id = ?
-                    """, (rs, row) -> new PendingRemoval(rs.getString(1), rs.getString(2), rs.getLong(3)),
-                    campaignId, grantId).stream().findFirst().orElse(null);
+            return findPendingRemovals("WHERE p.campaign_id = ? AND p.grant_id = ?", campaignId, grantId)
+                    .stream().findFirst().orElse(null);
         });
-        if (pending == null) return false;
+        return pending != null && confirmPendingRemoval(pending);
+    }
 
-        var deadline = connections.checkGrantDeadline(org, pending.environment(), pending.subject(), pending.generation());
-        var proof = deadline.observation();
-        if (!owner.activeAttempt().equals(deadline.activeAttempt()) || !proof.supported()
-                || proof.status() != DeadlineStatus.REMOVED || !Long.valueOf(pending.generation()).equals(proof.generation())) {
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    public void reconcilePendingRemovals() {
+        var dueAt = now();
+        var due = findPendingRemovals("""
+                WHERE p.retry_at <= ? ORDER BY p.retry_at, p.recommended_at, p.campaign_id, p.grant_id LIMIT 16
+                """, dueAt);
+        for (var pending : due) {
+            int claimed = db.update("""
+                    UPDATE grant_review_pending_removals SET retry_at = ?
+                    WHERE campaign_id = ? AND grant_id = ? AND retry_at <= ?
+                    """, dueAt.plusMinutes(1), pending.campaignId(), pending.grantId(), dueAt);
+            if (claimed == 1) confirmPendingRemoval(pending);
+        }
+    }
+
+    private boolean confirmPendingRemoval(PendingRemoval pending) {
+        try {
+            var observation = connections.grantInventoryObservation(pending.org(), pending.attempt(),
+                    pending.environment(), pending.subject());
+            if (observation == null || observation.present()
+                    || observation.generation() != null || observation.revision() != null) {
+                return false;
+            }
+
+            return Boolean.TRUE.equals(transaction.execute(tx -> {
+                connections.lockActive(new Member(pending.issuer(), pending.org(), pending.attempt(), null));
+                return db.update("""
+                        DELETE FROM grant_review_pending_removals
+                        WHERE campaign_id = ? AND grant_id = ? AND generation = ? AND revision = ?
+                        """, pending.campaignId(), pending.grantId(), pending.generation(), pending.revision()) == 1;
+            }));
+        } catch (MetadataUnavailable | AccessDeniedException unavailable) {
             return false;
         }
-        var presence = connections.checkGrant(org, pending.environment(), pending.subject());
-        if (!owner.activeAttempt().equals(presence.activeAttempt()) || presence.status() != GrantStatus.ABSENT) return false;
-
-        return Boolean.TRUE.equals(transaction.execute(tx -> {
-            lockCampaign(owner, campaignId, null);
-            return db.update("""
-                    DELETE FROM grant_review_pending_removals
-                    WHERE campaign_id = ? AND grant_id = ? AND generation = ?
-                    """, campaignId, grantId, pending.generation()) == 1;
-        }));
     }
 
     public void complete(SottoIdentity actor, String org, UUID campaignId) {

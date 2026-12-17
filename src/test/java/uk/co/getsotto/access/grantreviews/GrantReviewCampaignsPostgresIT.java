@@ -19,21 +19,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
-import uk.co.getsotto.access.organisations.OrganisationConnections.DeadlineCheck;
-import uk.co.getsotto.access.organisations.OrganisationConnections.GrantCheck;
 import uk.co.getsotto.access.organisations.OrganisationConnections.Member;
+import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.grantreviews.GrantInventoryCollector.EnvironmentInventory;
 import uk.co.getsotto.access.grantreviews.GrantReviewCampaigns.Decision;
 import uk.co.getsotto.access.grantreviews.GrantReviewCampaigns.VerifiedEvidence;
-import uk.co.getsotto.access.sotto.ConnectionApi.DeadlineObservation;
-import uk.co.getsotto.access.sotto.ConnectionApi.DeadlineStatus;
 import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
-import uk.co.getsotto.access.sotto.ConnectionApi.GrantStatus;
 import uk.co.getsotto.access.sotto.ConnectionApi.InventoryGrant;
+import uk.co.getsotto.access.sotto.ConnectionApi.InventoryObservation;
 import uk.co.getsotto.access.sotto.ConnectionApi.Membership;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static uk.co.getsotto.access.sotto.ConnectionApi.Role.ADMIN;
@@ -121,6 +119,8 @@ class GrantReviewCampaignsPostgresIT {
         when(connections.eligibility("org", admin, attempt)).thenReturn(new Eligibility(false, true, false, false));
         assertThat(service.page(admin, "org", campaign, 0).grants()).hasSize(1);
         assertThatThrownBy(() -> service.complete(owner, "org", campaign)).isInstanceOf(IllegalStateException.class);
+        when(connections.grantInventoryObservation("org", attempt, "prod", owner.userId()))
+                .thenReturn(new InventoryObservation(true, 3L, 4L));
         service.decide(admin, "org", campaign, grant, Decision.INVESTIGATE, "Check ownership");
         assertThatThrownBy(() -> service.complete(owner, "org", campaign)).isInstanceOf(IllegalStateException.class);
         service.decide(admin, "org", campaign, grant, Decision.REMOVE, "Access is obsolete");
@@ -134,16 +134,48 @@ class GrantReviewCampaignsPostgresIT {
                 Integer.class, campaign)).isZero();
         assertThat(db.queryForObject("SELECT generation FROM grant_review_pending_removals WHERE campaign_id = ?",
                 Long.class, campaign)).isEqualTo(3L);
-        when(connections.checkGrantDeadline("org", "prod", owner.userId(), 3L)).thenReturn(
-                new DeadlineCheck(attempt, new DeadlineObservation(DeadlineStatus.REMOVED, 4L, START.toInstant(), true)));
-        assertThat(service.confirmRemoval(owner, "org", campaign, grant)).isFalse();
-        when(connections.checkGrantDeadline("org", "prod", owner.userId(), 3L)).thenReturn(
-                new DeadlineCheck(attempt, new DeadlineObservation(DeadlineStatus.REMOVED, 3L, START.toInstant(), true)));
-        when(connections.checkGrant("org", "prod", owner.userId())).thenReturn(new GrantCheck(attempt, GrantStatus.GRANTED));
-        assertThat(service.confirmRemoval(owner, "org", campaign, grant)).isFalse();
-        when(connections.checkGrant("org", "prod", owner.userId())).thenReturn(new GrantCheck(attempt, GrantStatus.ABSENT));
-        assertThat(service.confirmRemoval(owner, "org", campaign, grant)).isTrue();
-        assertThat(service.confirmRemoval(owner, "org", campaign, grant)).isFalse();
+        when(connections.grantInventoryObservation("org", attempt, "prod", owner.userId()))
+                .thenReturn(new InventoryObservation(true, 4L, 1L));
+        var reconciliationTime = START.plusDays(90);
+        var reconciler = at(reconciliationTime);
+        assertThat(reconciler.confirmRemoval(owner, "org", campaign, grant)).isFalse();
+        reconciler.reconcilePendingRemovals();
+        assertThat(reconciler.pendingRemovals(owner, "org", campaign)).hasSize(1);
+
+        when(connections.grantInventoryObservation("org", attempt, "prod", owner.userId()))
+                .thenThrow(new MetadataUnavailable());
+        at(reconciliationTime.plusMinutes(1)).reconcilePendingRemovals();
+        assertThat(reconciler.pendingRemovals(owner, "org", campaign)).hasSize(1);
+
+        doReturn(new InventoryObservation(false, null, null))
+                .when(connections).grantInventoryObservation("org", attempt, "prod", owner.userId());
+        at(reconciliationTime.plusMinutes(1)).reconcilePendingRemovals();
+        assertThat(reconciler.pendingRemovals(owner, "org", campaign)).hasSize(1);
+        at(reconciliationTime.plusMinutes(2)).reconcilePendingRemovals();
+        at(reconciliationTime.plusMinutes(3)).reconcilePendingRemovals();
+        assertThat(reconciler.pendingRemovals(owner, "org", campaign)).isEmpty();
+        assertThat(reconciler.confirmRemoval(owner, "org", campaign, grant)).isFalse();
+    }
+
+    @Test
+    void decisionsRequireTheRecordedGenerationAndRevision() {
+        var service = at(START);
+        service.importEvidence(owner, "org", campaign, evidence(Set.of("prod")));
+        var grant = service.page(owner, "org", campaign, 0).grants().getFirst().grantId();
+        service.assign(owner, "org", campaign, grant, admin.userId());
+
+        for (var observation : List.of(new InventoryObservation(true, 4L, 4L),
+                new InventoryObservation(true, 3L, 5L), new InventoryObservation(false, null, null))) {
+            when(connections.grantInventoryObservation("org", attempt, "prod", owner.userId())).thenReturn(observation);
+            assertThatThrownBy(() -> service.decide(admin, "org", campaign, grant, Decision.REMOVE, "Obsolete"))
+                    .isInstanceOf(GrantReviewCampaigns.StaleGrant.class).hasMessageContaining("fresh evidence");
+        }
+        when(connections.grantInventoryObservation("org", attempt, "prod", owner.userId()))
+                .thenThrow(new MetadataUnavailable());
+        assertThatThrownBy(() -> service.decide(admin, "org", campaign, grant, Decision.KEEP, "Still needed"))
+                .isInstanceOf(MetadataUnavailable.class);
+        assertThat(service.page(owner, "org", campaign, 0).grants().getFirst().decision()).isNull();
+        assertThat(service.pendingRemovals(owner, "org", campaign)).isEmpty();
     }
 
     private VerifiedEvidence evidence(Set<String> scope) {
