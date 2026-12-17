@@ -12,6 +12,7 @@
 <main>
     <a th:href="@{${navigation.path('/orgs/{org}/environments', org)}}">Requestable environments</a>
     <h1 th:text="${page.label}"></h1>
+    <p class="environment-id">Environment ID: <code th:text="${environment}"></code></p>
     <p th:unless="${page.submissionAllowed}">You can view existing request history during the Sotto Cloud export window.</p>
     <section th:if="${page.open != null}">
         <p>Your request is <strong th:text="${page.open.state}"></strong>.</p>
