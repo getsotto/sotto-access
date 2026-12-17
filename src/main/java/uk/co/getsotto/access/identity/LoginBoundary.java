@@ -35,6 +35,10 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final Pattern LIST_PAGE_RETURN =
             Pattern.compile(REQUEST_PATH + "[?](?:" + String.join("|", LIST_PAGES) + ")=" + PAGE_NUMBER);
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next|reviewer-groups|grant-reviews(?:/" + REQUEST_ID + "(?:/export)?)?)");
+    private static final Pattern CAMPAIGN_AUTHORISE = Pattern.compile(
+            ORGANISATION + "grant-reviews/" + REQUEST_ID + "/authorise");
+    private static final Pattern CAMPAIGN_AUTHORISE_RETURN = Pattern.compile(
+            CAMPAIGN_AUTHORISE.pattern() + "[?]environment=" + IDENTIFIER);
     private static final Pattern REVIEWER_GROUP_EDIT = Pattern.compile(
             ORGANISATION + "reviewer-groups[?]groupId=" + REQUEST_ID);
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
@@ -50,7 +54,8 @@ final class LoginBoundary extends OncePerRequestFilter {
     static boolean allowed(String path) {
         if (path == null) return false;
         if ("/".equals(path) || UNPAGINATED_ORGANISATION_PATH.matcher(path).matches()
-                || REVIEWER_GROUP_EDIT.matcher(path).matches()) return true;
+                || REVIEWER_GROUP_EDIT.matcher(path).matches() || CAMPAIGN_AUTHORISE.matcher(path).matches()
+                || CAMPAIGN_AUTHORISE_RETURN.matcher(path).matches()) return true;
         return validPage(PATH_WITH_OPTIONAL_PAGE.matcher(path)) || validPage(LIST_PAGE_RETURN.matcher(path))
                 || validPage(CATALOGUE_SEARCH_RETURN.matcher(path));
     }
@@ -72,6 +77,14 @@ final class LoginBoundary extends OncePerRequestFilter {
             return;
         }
         String target = path;
+        if (CAMPAIGN_AUTHORISE.matcher(path).matches()) {
+            String[] environments = request.getParameterValues("environment");
+            if (environments == null || environments.length != 1 || !environments[0].matches(IDENTIFIER)) {
+                response.sendError(400);
+                return;
+            }
+            target += "?environment=" + environments[0];
+        }
         if (path.endsWith("/reviewer-groups")) {
             String[] groupIds = request.getParameterValues("groupId");
             if (groupIds != null) {

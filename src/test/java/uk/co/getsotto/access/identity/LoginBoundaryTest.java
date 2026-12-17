@@ -33,6 +33,28 @@ class LoginBoundaryTest {
     }
 
     @Test
+    void signInPreservesExactlyOneValidCampaignEnvironment() throws Exception {
+        String path = "/orgs/team/grant-reviews/12345678-1234-1234-1234-123456789abc/authorise";
+        var request = new MockHttpServletRequest("GET", path);
+        request.addParameter("environment", "development");
+        var response = new MockHttpServletResponse();
+        LoginBoundary.startSignIn(request, response);
+        assertThat(response.getStatus()).isEqualTo(302);
+        String target = path + "?environment=development";
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + target);
+        assertThat(LoginBoundary.allowed(target)).isTrue();
+        assertThat(LoginBoundary.allowed(target + "&environment=other")).isFalse();
+        for (String[] values : List.of(new String[] {"development", "other"}, new String[] {"../other"})) {
+            var invalid = new MockHttpServletRequest("GET", path);
+            invalid.addParameter("environment", values);
+            var rejected = new MockHttpServletResponse();
+            LoginBoundary.startSignIn(invalid, rejected);
+            assertThat(rejected.getStatus()).isEqualTo(400);
+        }
+    }
+
+    @Test
     void signInKeepsOnlyAValidUnambiguousReviewerGroup() throws Exception {
         String path = "/orgs/team/reviewer-groups";
         String group = "12345678-1234-1234-1234-123456789abc";
