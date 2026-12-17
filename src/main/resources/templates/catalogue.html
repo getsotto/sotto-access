@@ -15,7 +15,7 @@
     <a th:href="@{/orgs/{org}/my-requests(org=${org})}">My requests</a>
     <p th:if="${unpublished}" role="status">Environment unpublished. All outstanding requests have been closed.</p>
     <p th:if="${catalogue.reviewer}"><a th:href="@{/orgs/{org}/reviews(org=${org})}">Review queue</a></p>
-    <form method="get" th:action="@{/orgs/{org}/environments(org=${org})}">
+    <form method="get" th:action="@{/orgs/{org}/environments(org=${org})}" role="search" aria-label="Search environments">
         <label for="catalogue-search">Search by environment label</label>
         <input id="catalogue-search" type="search" name="q" th:value="${search}">
         <button type="submit">Search</button>
@@ -69,3 +69,4 @@
 </main>
 </body>
 </html>
+ role="search" aria-label="Search 
