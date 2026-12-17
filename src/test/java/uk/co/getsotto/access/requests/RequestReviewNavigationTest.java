@@ -1035,6 +1035,27 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"payments-test", "payments-live"})
+    void requestFormIdentifiesTheEnvironmentEvenAfterRejection(String environment) throws Exception {
+        var requester = signIn("requester");
+        var path = "/orgs/" + ORG + "/environments/" + environment;
+        var reason = "a".repeat(501);
+        when(requests.inspect(requester, ORG, environment)).thenReturn(requestableEnvironment(null));
+        when(requests.submit(requester, ORG, environment, reason, null, 0L))
+                .thenReturn(requestableEnvironment("Use up to 500 characters of plain text for the reason."));
+
+        var intake = page(path);
+        var rejected = mvc.perform(post(path + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", reason))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString();
+        for (var rendered : List.of(intake, rejected)) {
+            assertThat(rendered).contains("<h1>Payments</h1>", "Environment ID: <code>" + environment + "</code>");
+            assertThat(formAction(rendered)).isEqualTo(path + "/requests");
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"", "?page=2", "?page=2&q=Payments%20%2B%20staging"})
     void publishedEnvironmentOffersItsCanonicalLinkEvenAfterRejectedSubmission(String pageQuery) throws Exception {
         var requester = signIn("requester");
