@@ -47,7 +47,7 @@
         <span th:text="|Page ${page}|"></span>
         <a th:if="${nextPage}" th:href="@{${nextPage}}">Next page</a>
     </nav>
-    <section th:if="${catalogue.canPublish}"
+    <section id="publish-environment" th:if="${catalogue.canPublish}"
              th:with="invalidEnvironment=${invalidInput == 'ENVIRONMENT'},invalidLabel=${invalidInput == 'LABEL'}">
         <h2>Publish an environment</h2>
         <p id="publication-error" th:if="${problem}" role="alert" th:text="${problem}"></p>
