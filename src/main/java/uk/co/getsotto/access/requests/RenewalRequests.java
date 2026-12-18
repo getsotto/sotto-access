@@ -70,7 +70,7 @@ class RenewalRequests {
                   Instant observedEnd, boolean approvalElapsed, RequestReviewPolicy reviewPolicy, List<Vote> votes,
                   Instant myVotedEnd) {
         public boolean voteLimitReached() {
-            return votes.size() >= MAX_RECORDED_VOTES;
+            return reviewPolicy.reviewerGroupId() == null && votes.size() >= MAX_RECORDED_VOTES;
         }
 
         Detail(String org, String environment, String label, String requester, String state,
@@ -108,9 +108,14 @@ class RenewalRequests {
         UUID open = open(org, env, actor.userId());
         var grant = observe(member, env, actor.userId());
         boolean renewable = renewable(grant, databaseNow().toInstant());
+        var reviewPolicy = RequestReviewPolicy.latest(db, issuer, org, env);
+        boolean canSubmit = intakeEnabled && policy.submit() && open == null && renewable;
+        if (canSubmit && reviewPolicy.reviewerGroupId() != null) {
+            var members = groupMembers(org, reviewPolicy.reviewerGroupId(), false);
+            canSubmit = groupAvailability(member, env, actor.userId(), reviewPolicy, members) == ReviewerThreshold.SUFFICIENT;
+        }
         return new Intake(publication.label(), grant.generation(), grant.deadlineRevision(), grant.deadlineAt(),
-                open, intakeEnabled && policy.submit() && open == null && renewable,
-                RequestReviewPolicy.latest(db, issuer, org, env));
+                open, canSubmit, reviewPolicy);
     }
 
     UUID submit(SottoIdentity actor, String org, String env, Instant requestedEnd) {
@@ -136,6 +141,10 @@ class RenewalRequests {
         var grant = observe(member, env, actor.userId());
         if (!intakeEnabled) throw new Invalid("New renewal requests are paused.");
         var end = timestamp(requestedEnd);
+        var checkedPolicy = RequestReviewPolicy.latest(db, issuer, org, env);
+        var checkedMembers = groupMembers(org, checkedPolicy.reviewerGroupId(), false);
+        var availability = checkedMembers != null && open(org, env, actor.userId()) == null
+                ? groupAvailability(member, env, actor.userId(), checkedPolicy, checkedMembers) : null;
         return transaction.execute(tx -> {
             connections.lockActive(member);
             Publication current = publication(org, env, true);
@@ -153,6 +162,16 @@ class RenewalRequests {
             var now = databaseNow();
             if (!renewable(grant, now.toInstant())) throw new Invalid("A current temporary grant is required to request a renewal.");
             requireExtension(end, storageInstant(grant.deadlineAt()), now);
+            if (reviewPolicy.reviewerGroupId() != null) {
+                if (!reviewPolicy.equals(checkedPolicy)) throw new RequestReviewPolicy.Changed();
+                if (availability == ReviewerThreshold.INSUFFICIENT) {
+                    throw new Invalid("The reviewer group cannot currently meet this renewal’s approval threshold.");
+                }
+                if (availability != ReviewerThreshold.SUFFICIENT
+                        || !checkedMembers.equals(groupMembers(org, reviewPolicy.reviewerGroupId(), true))) {
+                    throw new MetadataUnavailable();
+                }
+            }
             UUID id = UUID.randomUUID();
             int inserted = db.update("""
                     INSERT INTO access_renewal_requests (id, issuer, org_id, env_id, requester_id, predecessor_request_id,
@@ -189,9 +208,10 @@ class RenewalRequests {
                     LEFT JOIN environment_review_policies policy ON (policy.issuer, policy.org_id, policy.env_id, policy.version)
                         = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
                     WHERE r.issuer = ? AND r.org_id = ? AND p.published AND r.state = 'Pending' AND r.requester_id <> ?
+                    """ + " AND " + ReviewerGroupRouting.visibleToReviewer("policy.reviewer_group_id") + "\n" + """
                     ORDER BY r.opened_at, r.id LIMIT ? OFFSET ?
                     """, (rs, row) -> new Entry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getInt(5)),
-                    issuer, org, actor.userId(), PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
+                    issuer, org, actor.userId(), actor.userId(), PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
             return new QueuePage(List.copyOf(entries.subList(0, Math.min(entries.size(), PAGE_SIZE))), entries.size() > PAGE_SIZE);
         });
     }
@@ -207,6 +227,7 @@ class RenewalRequests {
             connections.lockActive(member);
             Publication publication = publication(ref.org(), ref.env(), true);
             Renewal row = lookup(id, true);
+            if (!mine && !row.state().equals("Approved") && !inReviewGroup(row, actor.userId())) throw new AccessRequests.Missing();
             Instant approvedEnd = approvedEnd(id);
             boolean approvalElapsed = row.state().equals("Approved") && approvedEnd != null
                     && !approvedEnd.isAfter(databaseNow().toInstant());
@@ -238,8 +259,10 @@ class RenewalRequests {
         if (mine != (action == AccessRequests.Action.WITHDRAW)) throw new AccessDeniedException("Action unavailable to this person");
         var policy = policy(actor, member);
         require(action == AccessRequests.Action.WITHDRAW ? policy.withdrawOwn() : policy.review());
+        boolean grouped = ref.reviewPolicy().reviewerGroupId() != null;
+        if (!mine && !inReviewGroup(ref, actor.userId())) throw new AccessRequests.Missing();
         if (!action.accepts(ref.state())) return false;
-        if (action == AccessRequests.Action.DECLINE && ref.reviewPolicy().reviewerThreshold() > 1) {
+        if (!mine && (grouped || action == AccessRequests.Action.DECLINE && ref.reviewPolicy().reviewerThreshold() > 1)) {
             switch (connections.reviewerThreshold(ref.org(), member.activeAttempt(), ref.env(), ref.requester(),
                     1, List.of(actor.userId()))) {
                 case INSUFFICIENT -> throw new AccessRequests.EligibilityDenied();
@@ -256,6 +279,8 @@ class RenewalRequests {
             if (!action.accepts(row.state()) || !publication.published() && action != AccessRequests.Action.WITHDRAW) {
                 return null;
             }
+            var group = mine ? null : groupMembers(row.org(), row.reviewPolicy().reviewerGroupId(), true);
+            if (group != null && !group.contains(actor.userId())) throw new AccessRequests.Missing();
             var now = databaseNow();
             if (!approving) {
                 return transition(row, action.outcome, actor.userId(), now, null, null)
@@ -270,7 +295,7 @@ class RenewalRequests {
             var end = timestamp(existing == null ? approvedEnd : existing.end());
             requireExtension(end, row.currentEnd(), now);
             if (existing == null) {
-                if (recorded.size() >= MAX_RECORDED_VOTES) {
+                if (!grouped && recorded.size() >= MAX_RECORDED_VOTES) {
                     throw new Invalid("This renewal has reached its vote limit. The requester can withdraw and submit a new renewal.");
                 }
                 db.update("""
@@ -278,12 +303,12 @@ class RenewalRequests {
                         VALUES (?, ?, ?, ?)
                         """, id, actor.userId(), now, end);
             }
-            if (row.reviewPolicy().reviewerThreshold() == 1) {
+            if (!grouped && row.reviewPolicy().reviewerThreshold() == 1) {
                 return transition(row, action.outcome, actor.userId(), now, end, null)
                         ? new ApprovalCheck(null, List.of()) : null;
             }
             var candidates = votes(id).stream().filter(vote -> vote.end().equals(end.toInstant()))
-                    .map(Vote::reviewer).toList();
+                    .map(Vote::reviewer).filter(reviewer -> group == null || group.contains(reviewer)).toList();
             return new ApprovalCheck(end, candidates);
         });
         if (check == null) return false;
@@ -299,17 +324,23 @@ class RenewalRequests {
         return switch (eligibility) {
             case INSUFFICIENT -> true;
             case TEMPORARILY_UNKNOWN -> throw new ApprovalCheckUnavailable();
-            case SUFFICIENT -> finaliseApproval(member, ref, actor.userId(), check.end());
+            case SUFFICIENT -> finaliseApproval(member, ref, actor.userId(), check);
         };
     }
 
-    private boolean finaliseApproval(Member member, Renewal ref, String reviewer, OffsetDateTime end) {
+    private boolean finaliseApproval(Member member, Renewal ref, String reviewer, ApprovalCheck check) {
+        var end = check.end();
         var grant = observe(member, ref.env(), ref.requester());
         return transaction.execute(tx -> {
             connections.lockActive(member);
             Publication publication = publication(ref.org(), ref.env(), true);
             Renewal row = lookup(ref.id(), true);
             if (!row.state().equals("Pending") || !publication.published()) return false;
+            var groupId = row.reviewPolicy().reviewerGroupId();
+            if (groupId != null) {
+                var members = groupMembers(row.org(), groupId, true);
+                if (!members.contains(reviewer) || !members.containsAll(check.candidates())) return true;
+            }
             var now = databaseNow();
             if (!baseline(row, grant) || !renewable(grant, now.toInstant())) {
                 throw new Invalid("The temporary grant changed or is no longer available for renewal.");
@@ -317,6 +348,23 @@ class RenewalRequests {
             requireExtension(end, row.currentEnd(), now);
             return transition(row, "Approved", reviewer, now, end, null);
         });
+    }
+
+    private ReviewerThreshold groupAvailability(Member member, String env, String requester, RequestReviewPolicy policy,
+            List<String> members) {
+        var candidates = members.stream().filter(id -> !id.equals(requester)).toList();
+        if (candidates.size() < policy.reviewerThreshold()) return ReviewerThreshold.INSUFFICIENT;
+        return connections.reviewerThreshold(member.org(), member.activeAttempt(), env, requester,
+                policy.reviewerThreshold(), candidates);
+    }
+
+    private boolean inReviewGroup(Renewal row, String reviewer) {
+        var groupId = row.reviewPolicy().reviewerGroupId();
+        return groupId == null || groupMembers(row.org(), groupId, false).contains(reviewer);
+    }
+
+    private List<String> groupMembers(String org, UUID group, boolean lock) {
+        return ReviewerGroupRouting.members(db, issuer, org, group, lock);
     }
 
     private List<Vote> votes(UUID id) {
@@ -419,7 +467,7 @@ class RenewalRequests {
         Renewal row = db.query("""
                 SELECT r.id, r.org_id, r.env_id, r.requester_id, r.state, r.grant_generation, r.deadline_revision,
                     r.grant_end_at, r.requested_end_at, r.predecessor_request_id,
-                    r.observed_status, r.observed_generation, r.observed_revision, r.observed_end_at, p.version, p.review_instructions, p.reviewer_threshold
+                    r.observed_status, r.observed_generation, r.observed_revision, r.observed_end_at, p.version, p.review_instructions, p.reviewer_threshold, p.reviewer_group_id
                 FROM access_renewal_requests r JOIN available_organisation_connections c USING (issuer, org_id)
                 LEFT JOIN environment_review_policies p ON (p.issuer, p.org_id, p.env_id, p.version)
                     = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
@@ -430,7 +478,7 @@ class RenewalRequests {
                             rs.getString(5), rs.getLong(6), rs.getLong(7), rs.getTimestamp(8).toInstant(),
                             rs.getTimestamp(9).toInstant(), rs.getObject(10, UUID.class),
                             new Evidence(rs.getString(11), rs.getObject(12, Long.class), rs.getObject(13, Long.class),
-                                    instant(rs.getTimestamp(14))), RequestReviewPolicy.readWithThreshold(rs, 15));
+                                    instant(rs.getTimestamp(14))), RequestReviewPolicy.readWithGroup(rs, 15));
                 }, issuer, id);
         if (row == null) throw new AccessRequests.Missing();
         return row;
