@@ -146,6 +146,104 @@ class RenewalRequestsPostgresIT {
         assertThat(renewals.detail(requester, id).state()).isEqualTo("Approved");
     }
 
+    @Test
+    void thresholdOneGroupGatesIntakeAndReviewWhilePreservingRequesterHistory() {
+        var group = reviewerGroup(1, "reviewer");
+        var outsider = additionalReviewer("outsider");
+        var candidates = List.of("reviewer");
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, candidates))
+                .thenReturn(INSUFFICIENT);
+        assertThat(renewals.inspect(requester, "org", "dev").canSubmit()).isFalse();
+        assertThatThrownBy(() -> renewals.submit(requester, "org", "dev", EXTENDED))
+                .isInstanceOf(RenewalRequests.Invalid.class);
+
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, candidates))
+                .thenReturn(SUFFICIENT);
+        UUID id = renewals.submit(requester, "org", "dev", EXTENDED);
+        assertThat(renewals.queue(reviewer, "org", 1).entries()).extracting(RenewalRequests.Entry::id).containsExactly(id);
+        assertThat(renewals.queue(outsider, "org", 1).entries()).isEmpty();
+        assertThatThrownBy(() -> renewals.detail(outsider, id)).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> renewals.act(outsider, id, DECLINE, null)).isInstanceOf(AccessRequests.Missing.class);
+
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, candidates))
+                .thenReturn(SUFFICIENT)
+                .thenAnswer(call -> {
+                    db.update("DELETE FROM reviewer_group_members WHERE issuer = ? AND group_id = ?", issuer, group);
+                    return SUFFICIENT;
+                });
+        assertThat(renewals.act(reviewer, id, APPROVE, EXTENDED)).isTrue();
+        assertThatThrownBy(() -> renewals.act(reviewer, id, APPROVE, EXTENDED)).isInstanceOf(AccessRequests.Missing.class);
+        var detail = renewals.detail(requester, id);
+        assertThat(detail.state()).isEqualTo("Pending");
+        assertThat(detail.votes()).extracting(RenewalRequests.Vote::reviewer).containsExactly("reviewer");
+        assertThat(renewals.act(requester, id, WITHDRAW, null)).isTrue();
+    }
+
+    @Test
+    void removedGroupVotersCannotContributeToMatchingQuorum() {
+        var second = additionalReviewer("second");
+        var third = additionalReviewer("third");
+        var group = reviewerGroup(2, "reviewer", "second", "third");
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 2, List.of("reviewer", "second", "third")))
+                .thenReturn(SUFFICIENT);
+        for (var candidate : List.of("reviewer", "second", "third")) {
+            when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, List.of(candidate)))
+                    .thenReturn(SUFFICIENT);
+        }
+        UUID id = renewals.submit(requester, "org", "dev", EXTENDED);
+        assertThat(renewals.act(reviewer, id, APPROVE, EXTENDED)).isTrue();
+        db.update("DELETE FROM reviewer_group_members WHERE issuer = ? AND group_id = ? AND user_id = 'reviewer'", issuer, group);
+        assertThat(renewals.act(second, id, APPROVE, EXTENDED)).isTrue();
+        assertThat(renewals.detail(requester, id).state()).isEqualTo("Pending");
+        verify(connections, never()).reviewerThreshold("org", attempt, "dev", "requester", 2, List.of("reviewer", "second"));
+
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 2, List.of("second", "third")))
+                .thenReturn(SUFFICIENT);
+        assertThat(renewals.act(third, id, APPROVE, EXTENDED)).isTrue();
+        assertThat(renewals.detail(requester, id).state()).isEqualTo("Approved");
+    }
+
+    @Test
+    void replacementGroupReviewerCanApproveAfterFiftyDepartedVoters() {
+        var group = reviewerGroup(1, "reviewer");
+        var replacement = additionalReviewer("replacement");
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, List.of("reviewer")))
+                .thenReturn(SUFFICIENT);
+        UUID id = renewals.submit(requester, "org", "dev", EXTENDED);
+        db.update("""
+                INSERT INTO renewal_reviewer_votes (renewal_id, reviewer_id, approved_at, approved_end_at)
+                SELECT ?, 'departed-' || n, now(), ?::timestamptz FROM generate_series(1, 50) n
+                """, id, EXTENDED.toString());
+        db.update("UPDATE reviewer_group_members SET user_id = 'replacement' WHERE issuer = ? AND group_id = ?",
+                issuer, group);
+        when(connections.reviewerThreshold("org", attempt, "dev", "requester", 1, List.of("replacement")))
+                .thenReturn(SUFFICIENT);
+
+        assertThat(renewals.detail(replacement, id).voteLimitReached()).isFalse();
+        assertThatThrownBy(() -> renewals.detail(reviewer, id)).isInstanceOf(AccessRequests.Missing.class);
+        assertThat(renewals.act(replacement, id, APPROVE, EXTENDED)).isTrue();
+        var detail = renewals.detail(reviewer, id);
+        assertThat(detail.state()).isEqualTo("Approved");
+        assertThat(detail.approvedEnd()).isEqualTo(EXTENDED);
+        assertThat(detail.generation()).isEqualTo(42L);
+        assertThat(detail.canReview()).isFalse();
+        assertThat(detail.votes()).hasSize(51);
+    }
+
+    private UUID reviewerGroup(int threshold, String... members) {
+        UUID group = UUID.randomUUID();
+        db.update("INSERT INTO reviewer_groups (issuer, org_id, group_id, label) VALUES (?, 'org', ?, 'Reviewers')", issuer, group);
+        for (var member : members) {
+            db.update("INSERT INTO reviewer_group_members (issuer, org_id, group_id, user_id) VALUES (?, 'org', ?, ?)",
+                    issuer, group, member);
+        }
+        db.update("""
+                INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id, reviewer_threshold, reviewer_group_id)
+                VALUES (?, 'org', 'dev', 1, 'reviewer', ?, ?)
+                """, issuer, threshold, group);
+        return group;
+    }
+
     private UUID submitWithTwoReviewers() {
         db.update("""
                 INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id, reviewer_threshold)

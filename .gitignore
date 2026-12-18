@@ -1,8 +1,7 @@
 /target/
 /.idea/
-/.vscode/
 *.iml
 .DS_Store
-.env
-.env.*
 !.env.example
+config.bat
+node_modules
