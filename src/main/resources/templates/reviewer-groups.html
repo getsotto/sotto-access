@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en-GB" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reviewer groups · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Reviewer groups</h1>
+    <p th:if="${groups.isEmpty()}">No reviewer groups have been created.</p>
+    <ul th:unless="${groups.isEmpty()}">
+        <li th:each="group : ${groups}">
+            <a th:href="@{/orgs/{org}/reviewer-groups(org=${org},groupId=${group.id})}" th:text="${group.label}"></a>
+            <span th:text="|${group.size} members|"></span>
+        </li>
+    </ul>
+    <a th:if="${selected}" th:href="@{/orgs/{org}/reviewer-groups(org=${org})}">Create a reviewer group</a>
+    <h2 th:text="${selected == null ? 'Create a reviewer group' : 'Edit reviewer group'}"></h2>
+    <p th:if="${problem}" role="alert" th:text="${problem}"></p>
+    <form method="post" th:action="@{/orgs/{org}/reviewer-groups(org=${org})}" class="publication">
+        <input type="hidden" name="attempt" th:value="${attempt}">
+        <input th:if="${selected}" type="hidden" name="groupId" th:value="${selected.group.id}">
+        <input th:if="${revision != null}" type="hidden" name="revision" th:value="${revision}">
+        <label for="label">Group name</label>
+        <input id="label" name="label" required maxlength="100" th:value="${label}">
+        <label for="memberIds">Sotto user IDs</label>
+        <textarea id="memberIds" name="memberIds" rows="6" aria-describedby="member-help" th:text="${memberIds}"></textarea>
+        <small id="member-help">Enter up to 50 distinct owner or administrator user IDs separated by spaces or new lines. An empty group has no eligible reviewers.</small>
+        <button type="submit" name="action" value="preview">Preview impact</button>
+        <button type="submit" name="action" value="save">Save group</button>
+        <button th:if="${selected != null and selected.policyVersions == 0}" type="submit"
+                name="action" value="delete" formnovalidate>Delete group</button>
+    </form>
+    <p th:if="${selected != null and selected.policyVersions > 0}">Policy history references this group, so it cannot be deleted.</p>
+    <section th:if="${preview}">
+        <h2>Impact preview</h2>
+        <p>Group members after saving <strong th:text="${preview.members}"></strong></p>
+        <p>Published environments currently using this group <strong th:text="${preview.publishedPolicies}"></strong></p>
+        <p>Membership changes also apply to existing requests whose policy uses this group.</p>
+        <p th:if="${preview.members == 0}">Requests using this group will have no eligible reviewers until an eligible member is added.</p>
+    </section>
+    <a th:href="@{/orgs/{org}/environments(org=${org})}">Return to catalogue</a>
+</main>
+</body>
+</html>

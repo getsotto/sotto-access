@@ -63,9 +63,16 @@ class RequestNotifications {
                     LEFT JOIN LATERAL (
                         SELECT h.request_id, h.state, h.recorded_at, h.id
                         FROM access_requests r JOIN request_history h ON h.request_id = r.id
+                        LEFT JOIN environment_review_policies policy
+                          ON (policy.issuer, policy.org_id, policy.env_id, policy.version)
+                           = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
                         WHERE r.issuer = p.issuer AND r.org_id = p.org_id AND h.recorded_at >= p.enabled_since
                           AND ((r.requester_id = p.user_id AND h.state IN ('Approved', 'Declined'))
-                            OR (? AND r.requester_id <> p.user_id AND h.state = 'Pending' AND r.state = 'Pending'))
+                            OR (? AND r.requester_id <> p.user_id AND h.state = 'Pending' AND r.state = 'Pending'
+                              AND (policy.reviewer_group_id IS NULL OR EXISTS (
+                                  SELECT 1 FROM reviewer_group_members gm
+                                  WHERE (gm.issuer, gm.org_id, gm.group_id, gm.user_id)
+                                    = (r.issuer, r.org_id, policy.reviewer_group_id, p.user_id)))))
                         ORDER BY h.recorded_at DESC, h.id DESC LIMIT ? OFFSET ?
                     ) notice ON true
                     WHERE p.issuer = ? AND p.org_id = ? AND p.user_id = ?

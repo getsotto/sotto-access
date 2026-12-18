@@ -54,6 +54,18 @@ class RenewalStoragePostgresIT {
                     INSERT INTO environment_review_policies (issuer, org_id, env_id, version, author_id)
                     VALUES ('fixture', 'internal', 'prod', 2, 'owner')
                     """);
+            UUID group = UUID.randomUUID();
+            db.update("INSERT INTO organisation_connections (issuer, org_id) VALUES ('fixture', 'other')");
+            db.update("INSERT INTO reviewer_groups VALUES ('fixture', 'other', ?, 'Reviewers')", group);
+            assertThatThrownBy(() -> db.update("""
+                    UPDATE environment_review_policies SET reviewer_group_id = ? WHERE env_id = 'dev'
+                    """, group)).isInstanceOf(DataIntegrityViolationException.class);
+            db.update("INSERT INTO reviewer_groups VALUES ('fixture', 'internal', ?, 'Reviewers')", group);
+            db.update("INSERT INTO reviewer_group_members VALUES ('fixture', 'internal', ?, 'reviewer')", group);
+            assertThatThrownBy(() -> db.update(
+                    "INSERT INTO reviewer_group_members VALUES ('fixture', 'internal', ?, 'reviewer')", group))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            db.update("UPDATE environment_review_policies SET reviewer_group_id = ? WHERE env_id = 'dev'", group);
             assertThat(db.queryForObject("""
                     SELECT reviewer_threshold FROM environment_review_policies WHERE env_id = 'dev' AND version = 1
                     """, Integer.class)).isEqualTo(1);
@@ -96,6 +108,8 @@ class RenewalStoragePostgresIT {
             assertThat(db.queryForObject("SELECT count(*) FROM access_renewal_requests", Long.class)).isZero();
             assertThat(db.queryForObject("SELECT count(*) FROM renewal_history", Long.class)).isZero();
             assertThat(db.queryForObject("SELECT count(*) FROM environment_review_policies", Long.class)).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM reviewer_group_members", Long.class)).isZero();
+            assertThat(db.queryForObject("SELECT org_id FROM reviewer_groups", String.class)).isEqualTo("other");
         }
     }
 

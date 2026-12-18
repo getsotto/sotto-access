@@ -38,7 +38,12 @@ public class EnvironmentCatalogue {
 
     public record Environment(String id, String label) {}
     public record Page(List<Environment> entries, boolean canPublish, boolean canRelabel, boolean canUnpublish,
-                       boolean hasNext, boolean reviewer) {}
+                       boolean hasNext, boolean reviewer, boolean canManageReviewerGroups) {
+        public Page(List<Environment> entries, boolean canPublish, boolean canRelabel, boolean canUnpublish,
+                    boolean hasNext, boolean reviewer) {
+            this(entries, canPublish, canRelabel, canUnpublish, hasNext, reviewer, false);
+        }
+    }
     public record WorkflowPage(List<Environment> entries, String nextLabel, String nextId) {}
     private record WorkflowRow(Environment environment, String sortLabel) {}
     private record Management(boolean publish, boolean relabel, boolean unpublish) {
@@ -88,7 +93,8 @@ public class EnvironmentCatalogue {
         return transaction.execute(tx -> {
             connections.lockActive(member);
             return new Page(visible, management.publish(), management.relabel(), management.unpublish(),
-                    rows.size() > PAGE_SIZE, member.scope().role().isAdminOrOwner());
+                    rows.size() > PAGE_SIZE, member.scope().role().isAdminOrOwner(),
+                    member.scope().role() == ConnectionApi.Role.OWNER);
         });
     }
 
@@ -172,9 +178,12 @@ public class EnvironmentCatalogue {
         });
     }
 
-    record PolicyVersion(long version, String instructions, String author, OffsetDateTime effectiveAt, int threshold) {}
+    record PolicyVersion(long version, String instructions, String author, OffsetDateTime effectiveAt, int threshold, UUID reviewerGroupId, String reviewerGroupLabel) {}
 
-    record PolicyEditor(UUID attempt, PublishedLabel publication, List<PolicyVersion> history) {
+    record PolicyEditor(UUID attempt, PublishedLabel publication, List<PolicyVersion> history,
+                        List<ReviewerGroups.Group> groups) {
+        UUID reviewerGroupId() { return history.isEmpty() ? null : history.getFirst().reviewerGroupId(); }
+        String reviewerGroupLabel() { return history.isEmpty() ? null : history.getFirst().reviewerGroupLabel(); }
         long version() { return history.isEmpty() ? 0 : history.getFirst().version(); }
         String instructions() { return history.isEmpty() ? null : history.getFirst().instructions(); }
         int threshold() { return history.isEmpty() ? 1 : history.getFirst().threshold(); }
@@ -189,25 +198,28 @@ public class EnvironmentCatalogue {
 
     enum PolicyAction { PREVIEW, SAVE, RESET }
     record PolicyResult(PolicyEditor editor, String draft, String threshold, int status, String problem,
-                        boolean invalidThreshold) {}
+                        boolean invalidThreshold, UUID reviewerGroupId, boolean invalidGroup) {}
 
     PolicyResult reviewPolicy(SottoIdentity actor, String org, String environment, PolicyToken token,
-            PolicyAction action, String supplied, String suppliedThreshold) throws Failure {
+            PolicyAction action, String supplied, String suppliedThreshold, UUID groupId) throws Failure {
         Member member = publicationManager(actor, org, false);
         requireEnvironmentOwnership(member, environment);
         boolean validThreshold = suppliedThreshold.matches("[1-9]|10");
         int threshold = validThreshold ? Integer.parseInt(suppliedThreshold) : 1;
-        if (action == PolicyAction.SAVE && threshold > 1) {
+        if (action == PolicyAction.SAVE && (threshold > 1 || groupId != null)) {
             var preview = editPolicy(member, actor, environment, token, PolicyAction.PREVIEW, supplied, suppliedThreshold,
-                    threshold, validThreshold);
+                    threshold, validThreshold, groupId);
             if (preview.status() != 200) return preview;
             // This lookup checks capability. A future requester may have a different pool of eligible reviewers.
             if (!thresholdServiceAvailable(member, actor, environment, threshold)) {
                 return new PolicyResult(preview.editor(), supplied, suppliedThreshold, 503,
-                        "Multiple approvals are currently unavailable. Try again later or require one approval.", false);
+                        groupId != null
+                                ? "Reviewer group routing is currently unavailable. Try again later or select all eligible reviewers."
+                                : "Multiple approvals are currently unavailable. Try again later or require one approval.",
+                        false, groupId, false);
             }
         }
-        return editPolicy(member, actor, environment, token, action, supplied, suppliedThreshold, threshold, validThreshold);
+        return editPolicy(member, actor, environment, token, action, supplied, suppliedThreshold, threshold, validThreshold, groupId);
     }
 
     private boolean thresholdServiceAvailable(Member member, SottoIdentity actor, String environment, int threshold) {
@@ -223,7 +235,7 @@ public class EnvironmentCatalogue {
     }
 
     private PolicyResult editPolicy(Member member, SottoIdentity actor, String environment, PolicyToken token,
-            PolicyAction action, String supplied, String suppliedThreshold, int threshold, boolean validThreshold) {
+            PolicyAction action, String supplied, String suppliedThreshold, int threshold, boolean validThreshold, UUID groupId) {
         return transaction.execute(tx -> {
             connections.lockActive(member);
             var publication = db.query("""
@@ -233,36 +245,46 @@ public class EnvironmentCatalogue {
                     member.issuer(), member.org(), environment);
             if (publication == null) throw new Missing();
             var history = db.query("""
-                    SELECT version, review_instructions, author_id, effective_at, reviewer_threshold
-                    FROM environment_review_policies
-                    WHERE issuer = ? AND org_id = ? AND env_id = ? ORDER BY version DESC
+                    SELECT version, review_instructions, author_id, effective_at, reviewer_threshold,
+                           reviewer_group_id, g.label
+                    FROM environment_review_policies p
+                    LEFT JOIN reviewer_groups g ON (g.issuer, g.org_id, g.group_id)
+                                                 = (p.issuer, p.org_id, p.reviewer_group_id)
+                    WHERE p.issuer = ? AND p.org_id = ? AND env_id = ? ORDER BY version DESC
                     """, (rs, row) -> new PolicyVersion(rs.getLong(1), rs.getString(2), rs.getString(3),
-                            rs.getObject(4, OffsetDateTime.class), rs.getInt(5)), member.issuer(), member.org(), environment);
-            var editor = new PolicyEditor(member.activeAttempt(), publication, history);
-            if (token == null) return new PolicyResult(editor, editor.instructions(), Integer.toString(editor.threshold()), 200, null, false);
+                            rs.getObject(4, OffsetDateTime.class), rs.getInt(5), rs.getObject(6, UUID.class), rs.getString(7)), member.issuer(), member.org(), environment);
+            var editor = new PolicyEditor(member.activeAttempt(), publication, history, ReviewerGroups.list(db, member));
+            if (token == null) return new PolicyResult(editor, editor.instructions(), Integer.toString(editor.threshold()), 200, null, false, editor.reviewerGroupId(), false);
             if (!token.matches(editor)) {
                 return new PolicyResult(editor, supplied, suppliedThreshold, 409,
-                        "The review policy or publication changed while you were editing. Check the current policy before saving again.", false);
+                        "The review policy or publication changed while you were editing. Check the current policy before saving again.", false, groupId, false);
             }
             if (action != PolicyAction.RESET && !validThreshold) {
-                return new PolicyResult(editor, supplied, suppliedThreshold, 400, "Enter a number from 1 to 10.", true);
+                return new PolicyResult(editor, supplied, suppliedThreshold, 400, "Enter a number from 1 to 10.", true, groupId, false);
+            }
+            UUID selectedGroup = action == PolicyAction.RESET ? null : groupId;
+            if (selectedGroup != null && ReviewerGroups.lockLabel(db, member, selectedGroup) == null) {
+                return new PolicyResult(editor, supplied, suppliedThreshold, 400,
+                        "Choose a reviewer group from this organisation.", false, groupId, true);
             }
             int requiredApprovals = action == PolicyAction.RESET ? 1 : threshold;
             String instructions = action == PolicyAction.RESET ? null : supplied.strip();
-            if (instructions != null && (instructions.isEmpty() || instructions.codePointCount(0, instructions.length()) > 1000
+            if (instructions != null && ((instructions.isEmpty() && selectedGroup == null) || instructions.codePointCount(0, instructions.length()) > 1000
                     || instructions.codePoints().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'))) {
                 return new PolicyResult(editor, supplied, suppliedThreshold, 400,
-                        "Enter review instructions of 1 to 1,000 characters, or reset to the built-in policy.", false);
+                        "Enter review instructions of 1 to 1,000 characters, or reset to the built-in policy.", false, groupId, false);
             }
-            if (action == PolicyAction.PREVIEW) return new PolicyResult(editor, instructions, suppliedThreshold, 200, null, false);
-            if (!Objects.equals(editor.instructions(), instructions) || editor.threshold() != requiredApprovals) {
+            if ("".equals(instructions)) instructions = null;
+            if (action == PolicyAction.PREVIEW) return new PolicyResult(editor, instructions, suppliedThreshold, 200, null, false, selectedGroup, false);
+            if (!Objects.equals(editor.instructions(), instructions) || editor.threshold() != requiredApprovals
+                    || !Objects.equals(editor.reviewerGroupId(), selectedGroup)) {
                 db.update("""
                         INSERT INTO environment_review_policies
-                            (issuer, org_id, env_id, version, review_instructions, author_id, reviewer_threshold)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, member.issuer(), member.org(), environment, editor.version() + 1, instructions, actor.userId(), requiredApprovals);
+                            (issuer, org_id, env_id, version, review_instructions, author_id, reviewer_threshold, reviewer_group_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """, member.issuer(), member.org(), environment, editor.version() + 1, instructions, actor.userId(), requiredApprovals, selectedGroup);
             }
-            return new PolicyResult(editor, instructions, Integer.toString(requiredApprovals), 303, null, false);
+            return new PolicyResult(editor, instructions, Integer.toString(requiredApprovals), 303, null, false, selectedGroup, false);
         });
     }
 

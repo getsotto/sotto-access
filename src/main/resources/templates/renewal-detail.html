@@ -61,7 +61,7 @@
         <a th:href="${renewal.environmentUrl}">Open environment in Sotto</a>
     </section>
     <p th:if="${renewal.state == 'Superseded'}">The original grant or its deadline changed. This renewal can no longer be applied.</p>
-    <section th:if="${renewal.reviewPolicy.reviewerThreshold() > 1}">
+    <section th:if="${renewal.reviewPolicy.usesReviewerThreshold()}">
         <h2>Approvals</h2>
         <p th:text="|${renewal.reviewPolicy.reviewerThreshold()} eligible reviewers must approve the same deadline.|"></p>
         <ul th:unless="${renewal.votes.isEmpty()}">

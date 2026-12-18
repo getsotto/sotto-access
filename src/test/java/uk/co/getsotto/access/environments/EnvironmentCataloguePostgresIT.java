@@ -6,6 +6,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.springframework.ui.ExtendedModelMap;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -283,7 +285,90 @@ class EnvironmentCataloguePostgresIT {
         }
     }
 
-    private record CatalogueFixture(JdbcTemplate db, OrganisationConnections connections, EnvironmentCatalogue catalogue) {}
+    @Test
+    void reviewerGroupsRequireOwnersAndKeepPolicyHistoryWhenMembershipIsEmptied() throws Exception {
+        try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
+            var owner = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
+            var fixture = catalogueFixture(pg, owner);
+            var connections = fixture.connections();
+            var scope = authorised(fixture.db(), connections, owner, "team");
+            when(scope.ownsEnvironment("env")).thenReturn(true);
+            var groups = fixture.groups();
+            assertThatThrownBy(() -> groups.page(owner, "team", null)).isInstanceOf(AccessDeniedException.class);
+
+            when(scope.role()).thenReturn(ConnectionApi.Role.OWNER);
+            UUID attempt = groups.page(owner, "team", null).attempt();
+            var draft = new ReviewerGroups.Draft("Payments reviewers", "alice");
+            String tooManyIds = java.util.stream.IntStream.range(0, 51)
+                    .mapToObj(index -> "user-" + index).collect(java.util.stream.Collectors.joining(" "));
+            assertThatThrownBy(() -> groups.change(owner, "team", attempt, null, null, ReviewerGroups.Action.SAVE,
+                    new ReviewerGroups.Draft(draft.label(), tooManyIds)))
+                    .isInstanceOfSatisfying(ReviewerGroups.Invalid.class, error -> assertThat(error.status).isEqualTo(400));
+            groups.change(owner, "team", attempt, null, null, ReviewerGroups.Action.SAVE, draft);
+            UUID group = groups.page(owner, "team", null).groups().getFirst().id();
+
+            var catalogue = fixture.catalogue();
+            catalogue.publish(owner, "team", "env", "Payments");
+            var initial = new EnvironmentCatalogue.PolicyToken(attempt, 1, 0);
+            assertThat(catalogue.reviewPolicy(owner, "team", "env", initial, EnvironmentCatalogue.PolicyAction.SAVE,
+                    "", "1", group).status()).isEqualTo(503);
+            when(connections.cloudPolicyEnabled()).thenReturn(true);
+            when(connections.eligibility("team", owner, attempt))
+                    .thenReturn(new ConnectionApi.Eligibility(true, true, true, true, true, true, true));
+            when(connections.reviewerThreshold("team", attempt, "env", owner.userId(), 1, java.util.List.of()))
+                    .thenReturn(ConnectionApi.ReviewerThreshold.INSUFFICIENT);
+            assertThat(catalogue.reviewPolicy(owner, "team", "env", initial, EnvironmentCatalogue.PolicyAction.SAVE,
+                    "", "1", group).status()).isEqualTo(303);
+
+            long revision = groups.page(owner, "team", group).selected().revision();
+            var empty = new ReviewerGroups.Draft(draft.label(), "");
+            assertThat(groups.change(owner, "team", attempt, group, revision, ReviewerGroups.Action.PREVIEW, empty))
+                    .isEqualTo(new ReviewerGroups.Preview(0, 1));
+            groups.change(owner, "team", attempt, group, revision, ReviewerGroups.Action.SAVE, empty);
+            assertThat(groups.page(owner, "team", group).selected().members()).isEmpty();
+
+            var reset = new EnvironmentCatalogue.PolicyToken(attempt, 1, 1);
+            assertThat(catalogue.reviewPolicy(owner, "team", "env", reset, EnvironmentCatalogue.PolicyAction.RESET,
+                    "", "1", null).status()).isEqualTo(303);
+            var history = catalogue.reviewPolicy(owner, "team", "env", null, null, "", "1", null).editor().history();
+            assertThat(history.getFirst().reviewerGroupId()).isNull();
+            assertThat(history.getLast().reviewerGroupId()).isEqualTo(group);
+            assertThatThrownBy(() -> groups.change(owner, "team", attempt, group, revision + 1, ReviewerGroups.Action.DELETE, empty))
+                    .isInstanceOfSatisfying(ReviewerGroups.Invalid.class, error -> assertThat(error.status).isEqualTo(409));
+        }
+    }
+
+    @Test
+    void staleGroupEditorCannotRestoreRemovedMembersOrDeleteTheGroup() throws Exception {
+        try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
+            var owner = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
+            var fixture = catalogueFixture(pg, owner);
+            var scope = authorised(fixture.db(), fixture.connections(), owner, "team");
+            when(scope.role()).thenReturn(ConnectionApi.Role.OWNER);
+            var groups = fixture.groups();
+            UUID attempt = groups.page(owner, "team", null).attempt();
+            var original = new ReviewerGroups.Draft("Payments reviewers", "alice");
+            groups.change(owner, "team", attempt, null, null, ReviewerGroups.Action.SAVE, original);
+            UUID group = groups.page(owner, "team", null).groups().getFirst().id();
+            long revision = groups.page(owner, "team", group).selected().revision();
+
+            var current = new ReviewerGroups.Draft(original.label(), "");
+            groups.change(owner, "team", attempt, group, revision, ReviewerGroups.Action.SAVE, current);
+
+            var controller = new ReviewerGroupController(groups);
+            for (String action : List.of("save", "delete")) {
+                var response = new MockHttpServletResponse();
+                var model = new ExtendedModelMap();
+                assertThat(controller.change("team", attempt, group, revision, original.label(), original.memberIds(),
+                        action, owner, model, response)).isEqualTo("reviewer-groups");
+                assertThat(response.getStatus()).isEqualTo(409);
+                assertThat(model.asMap()).containsEntry("revision", revision + 1).containsEntry("memberIds", "");
+                assertThat(groups.page(owner, "team", group).selected().members()).isEmpty();
+            }
+        }
+    }
+
+    private record CatalogueFixture(JdbcTemplate db, OrganisationConnections connections, EnvironmentCatalogue catalogue, ReviewerGroups groups) {}
 
     private static CatalogueFixture catalogueFixture(PostgreSQLContainer pg, SottoIdentity actor) {
         pg.start();
@@ -294,7 +379,7 @@ class EnvironmentCataloguePostgresIT {
         var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         var connections = mock(OrganisationConnections.class, withSettings().useConstructor(actor.issuer(), db, tx, null, null, false));
         doCallRealMethod().when(connections).lockActive(any());
-        return new CatalogueFixture(db, connections, new EnvironmentCatalogue(connections, db, tx));
+        return new CatalogueFixture(db, connections, new EnvironmentCatalogue(connections, db, tx), new ReviewerGroups(connections, db, tx));
     }
 
     private static ConnectionApi.Membership authorised(JdbcTemplate db, OrganisationConnections connections, SottoIdentity actor,

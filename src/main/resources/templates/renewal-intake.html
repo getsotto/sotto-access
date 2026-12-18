@@ -22,7 +22,7 @@
     </p>
     <p th:if="${!intake.canSubmit and intake.openId == null}">A renewal is currently unavailable for this grant.</p>
     <section th:with="policy=${intake.reviewPolicy}">
-        <p th:if="${policy.reviewerThreshold() > 1}"
+        <p th:if="${policy.usesReviewerThreshold()}"
            th:text="|This renewal requires ${policy.reviewerThreshold()} eligible reviewers to approve the same deadline.|"></p>
         <h2>Review policy</h2>
         <p th:text="${policy.versionLabel()}"></p>

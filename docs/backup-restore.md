@@ -76,6 +76,29 @@ archive and keep those writes paused through rollback. Restore that archive with
 a compatible build to recover both the policy history and its request references.
 A pre-upgrade archive predates those records.
 
+### Reviewer group recovery
+
+Keep normal traffic blocked at the edge, including direct Access URLs, from
+before recovery startup until the checks below pass. Start only a build that
+supports the restored schema. Allow private access for recovery operators and
+the current owners who need to verify or repair the configuration.
+
+Signed restore verification checks Sotto's connection and deletion status.
+It can release a surviving organisation while its Access roster still reflects
+the backup date. A removed reviewer who is still a Sotto owner or administrator
+could then regain access to grouped requests and renewals.
+
+Before enabling serving, have a current owner verify every recovered group
+roster and policy binding against current authorised records, including groups
+referenced by already-submitted requests and renewals. Apply any membership
+changes since the backup in **Reviewer groups**, editing the existing groups so
+work pinned to their policy versions uses the corrected rosters. For a backup
+that predates group routing or lacks later policy versions, account for the lost
+routing before resuming the affected workflow. Editing the current policy only
+affects new work. Keep the affected organisation offline if you cannot establish
+the intended routing or roster. Record the owner's confirmation privately before
+reopening access.
+
 ## Track verification and recover a connection
 
 The worker checks up to 16 due organisations per scan using signed Sotto status. Each claim records a retry time before the network call. An unavailable issuer, a missing prior link or a pending deletion leaves the organisation blocked. The next attempt becomes due after one minute. Restarting Access preserves both completed work and outstanding checks.
@@ -87,7 +110,7 @@ WHERE restore_check_at IS NOT NULL
 ORDER BY restore_check_at, org_id;
 ```
 
-A completed purge removes the organisation and its dependent records. A verified survivor becomes available to normal checks once Access has expired its entire backlog of terminal history. A disconnected survivor also loses the archived active credential. Unverified organisations remain outside member views, setup recovery, request checks and ordinary expiry while other organisations can resume. A successful health probe alone says nothing about an individual organisation's verification.
+A completed purge removes the organisation and its dependent records. A verified survivor passes the application restore guard once Access has expired its entire backlog of terminal history. Before reopening normal traffic, complete any applicable [reviewer group recovery checks](#reviewer-group-recovery). A disconnected survivor also loses the archived active credential. Unverified organisations remain outside member views, setup recovery, request checks and ordinary expiry while other organisations can resume. A successful health probe alone says nothing about an individual organisation's verification.
 
 If a confirmed survivor cannot read metadata, check the mounted keyring and current registration. A credential rotated after the archive was taken can decrypt successfully and still be refused by Sotto. A current owner can **rotate** the connection in Sotto’s organisation team panel, follow the new setup link and choose **Complete setup** in Access. For a disconnected organisation the owner starts a new connection there. Open **View connection** as a current member to verify recovery. For a missing prior link, check the original deployment registration and the Sotto recovery point. Leave the organisation guarded until signed status succeeds. [Sotto connection management](https://github.com/getsotto/sotto/blob/50a45a74c138933aaa862f5265ac21b8b4e1efeb/deploy/ACCESS-ISSUER.md#manage-an-organisation-connection)
 

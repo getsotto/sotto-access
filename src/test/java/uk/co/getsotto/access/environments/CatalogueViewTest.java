@@ -88,11 +88,11 @@ class CatalogueViewTest {
     void reviewPolicyPreviewEscapesInstructionsAndKeepsEditTokens() throws Exception {
         var attempt = java.util.UUID.randomUUID();
         var editor = new EnvironmentCatalogue.PolicyEditor(attempt,
-                new EnvironmentCatalogue.PublishedLabel("Payments", 4), List.of());
+                new EnvironmentCatalogue.PublishedLabel("Payments", 4), List.of(), List.of());
         var token = new EnvironmentCatalogue.PolicyToken(attempt, 4, 0);
         String instructions = "<script>alert(1)</script>";
-        doReturn(new EnvironmentCatalogue.PolicyResult(editor, instructions, "3", 200, null, false)).when(catalogue)
-                .reviewPolicy(owner, ORG, "payments", token, EnvironmentCatalogue.PolicyAction.PREVIEW, instructions, "3");
+        doReturn(new EnvironmentCatalogue.PolicyResult(editor, instructions, "3", 200, null, false, null, false)).when(catalogue)
+                .reviewPolicy(owner, ORG, "payments", token, EnvironmentCatalogue.PolicyAction.PREVIEW, instructions, "3", null);
 
         var result = mvc.perform(post(CATALOGUE + "/payments/review-policy")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)

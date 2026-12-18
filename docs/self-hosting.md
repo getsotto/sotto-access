@@ -123,6 +123,25 @@ Sign back in and reopen a known pending request and a reviewed request. Verify t
 
 To return to v0.1.0 after schema advancement, keep the upgraded database isolated. Import the verified pre-upgrade archive into a fresh recovery database with the restore guard. Set `ACCESS_DATABASE` to that database and start the prior Access image with the matching keys and authoritative Sotto issuer. Use the retained references for the Sotto server and web images. Reconcile requests or decisions recorded after the archive before resuming normal operation. [Backup and restore runbook](backup-restore.md#import-with-the-restore-guard)
 
+### Cut over to reviewer group routing
+
+Before applying migration 22, stop all Access instances and workers that lack
+reviewer group support, and prevent their restart against the upgraded database.
+Start only compatible builds before reopening traffic. Use a stopped cutover
+when introducing group routing. Older builds can serve or decide grouped work
+as ordinary threshold-based work and can save policies without a group binding.
+
+Flyway validates on startup by default, but its default `*:future` validation
+rule ignores applied migrations newer than those known to the starting binary.
+An older binary can therefore start against the upgraded schema. A process
+already running does not repeat startup validation when another process
+migrates the database. Enforce version isolation in deployment.
+
+For rollback, keep the upgraded database isolated and use a guarded restore
+with a schema-compatible build. If the recovery point lacks group routing or
+later group changes, keep the affected workflow paused until the recovery
+checks are complete. [Reviewer group recovery](backup-restore.md#reviewer-group-recovery)
+
 | Symptom | Check |
 | --- | --- |
 | Caddy returns 502 | Confirm the edge and Access share the named network, the Access container is running and its logs show completed database migration. |
