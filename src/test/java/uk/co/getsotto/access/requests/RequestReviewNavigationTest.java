@@ -1402,7 +1402,7 @@ class RequestReviewNavigationTest {
         when(renewals.queue(reviewer, ORG, 2))
                 .thenReturn(new RenewalRequests.QueuePage(List.of(), false));
 
-        assertThat(page(QUEUE)).doesNotContain("Go to first page");
+        assertThat(page(queue)).doesNotContain("Go to page one");
         var html = page(queue + "?page=2");
         assertThat(html).contains("No renewals to review on this page.");
         assertThat(link(html, "Go to page one")).isEqualTo(queue + "?page=1");
