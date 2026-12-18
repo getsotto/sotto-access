@@ -731,7 +731,7 @@ class RequestReviewNavigationTest {
         var reviewer = signIn("reviewer");
         when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
 
-        assertThat(page(QUEUE)).doesNotContain("Go to first page");
+        assertThat(page(queue)).doesNotContain("Go to page one");
     }
 
     @ParameterizedTest
@@ -785,7 +785,7 @@ class RequestReviewNavigationTest {
                         + "\"\\s+aria-label=\"Staging, requested by member-alex\">Staging</a>")
                 .containsPattern("<a href=\"" + Pattern.quote("/requests/" + otherId + pageQuery)
                         + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>")
-                .doesNotContain("Go to first page");
+                .doesNotContain("Go to page one");
     }
 
     @ParameterizedTest
@@ -1402,11 +1402,11 @@ class RequestReviewNavigationTest {
         when(renewals.queue(reviewer, ORG, 2))
                 .thenReturn(new RenewalRequests.QueuePage(List.of(), false));
 
-        assertThat(page(queue)).doesNotContain("Go to first page");
+        assertThat(page(queue)).doesNotContain("Go to page one");
         var html = page(queue + "?page=2");
         assertThat(html).contains("No renewals to review on this page.");
-        assertThat(link(html, "Go to first page")).isEqualTo(queue);
-        assertThat(link(html, "Previous")).isEqualTo(queue + "?page=1");
+        assertThat(link(html, "Go to page one")).isEqualTo(queue + "?page=1");
+        assertThat(link(html, "Previous page")).isEqualTo(queue + "?page=1");
     }
 
     private static SottoIdentity signIn(String user) {
