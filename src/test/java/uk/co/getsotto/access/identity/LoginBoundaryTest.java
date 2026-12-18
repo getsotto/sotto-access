@@ -32,6 +32,29 @@ class LoginBoundaryTest {
         assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests/other")).isFalse();
     }
 
+    @Test
+    void signInKeepsOnlyAValidUnambiguousReviewerGroup() throws Exception {
+        String path = "/orgs/team/reviewer-groups";
+        String group = "12345678-1234-1234-1234-123456789abc";
+        var request = new MockHttpServletRequest("GET", path);
+        request.addParameter("groupId", group);
+        var response = new MockHttpServletResponse();
+
+        LoginBoundary.startSignIn(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + path + "?groupId=" + group);
+
+        for (String[] values : List.of(new String[] {group, group}, new String[] {"../other"})) {
+            var invalid = new MockHttpServletRequest("GET", path);
+            invalid.addParameter("groupId", values);
+            var rejected = new MockHttpServletResponse();
+            LoginBoundary.startSignIn(invalid, rejected);
+            assertThat(rejected.getStatus()).isEqualTo(400);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {ENVIRONMENT + "/renewals", QUEUE + "/renewals", "/renewals/12345678-1234-1234-1234-123456789abc"})
     void signInReturnsToRenewalPages(String path) throws Exception {
