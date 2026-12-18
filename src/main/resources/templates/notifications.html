@@ -34,14 +34,17 @@
             No notifications on this page.
             <a th:if="${page > 2}" th:href="${inboxPath}">Go to first page</a>
         </p>
-        <label th:unless="${inbox.notices.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
-        <ul th:unless="${inbox.notices.isEmpty()}">
-            <li th:each="notice : ${inbox.notices}">
-                <a th:href="@{/requests/{id}(id=${notice.request})}"><span
-                   th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></span>
-                    · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></a>
-            </li>
-        </ul>
+        <section th:unless="${inbox.notices.isEmpty()}">
+          <h2>Request updates</h2>
+          <label id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
+            <ul>
+                <li th:each="notice : ${inbox.notices}">
+                    <a th:href="@{/requests/{id}(id=${notice.request})}"><span
+                       th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></span>
+                        · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></a>
+                </li>
+            </ul>
+      </section>
         <nav aria-label="Notification pages" th:if="${inbox.enabled and (page > 1 or inbox.hasNext)}">
             <a th:if="${page > 1}" th:href="@{${inboxPath}(page=${page - 1})}">Previous page</a>
             <span th:text="|Page ${page}|"></span>

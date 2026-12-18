@@ -1,7 +1,9 @@
-
 package uk.co.getsotto.access.requests;
 
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,7 +24,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class NotificationViewTest {
+    private static final String ORG = "test-org";
     private final RequestNotifications notifications = mock(RequestNotifications.class);
+  
     private final SottoIdentity actor = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
     private MockMvc mvc;
 
@@ -50,6 +54,52 @@ class NotificationViewTest {
     }
 
     @Test
+    void requestUpdatesAreHeadedWhenShownWithTheGrantReminder() throws Exception {
+        var reviewer = signIn("reviewer");
+        var request = UUID.randomUUID();
+        when(notifications.inbox(reviewer, ORG, 1)).thenReturn(new RequestNotifications.Inbox(
+                true,
+                List.of(new RequestNotifications.Notice(request, "Pending", Instant.EPOCH)),
+                false,
+                new RequestNotifications.GrantDigest(LocalDate.of(2026, 12, 17), 1)));
+
+        assertThat(notificationsPage()).containsSubsequence(
+                "<h2>Grants awaiting follow-up</h2>",
+                "<h2>Request updates</h2>",
+                "href=\"/requests/" + request + "\"",
+                "New request to review");
+    }
+
+    @Test
+    void anEmptyInboxHasNoRequestUpdatesHeading() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(notifications.inbox(reviewer, ORG, 1)).thenReturn(
+                new RequestNotifications.Inbox(true, List.of(), false, null),
+                new RequestNotifications.Inbox(true, List.of(), false,
+                        new RequestNotifications.GrantDigest(LocalDate.of(2026, 12, 17), 2)));
+
+        assertThat(notificationsPage())
+                .contains("No notifications on this page.")
+                .doesNotContain("<h2>Request updates</h2>");
+        assertThat(notificationsPage())
+                .contains("<h2>Grants awaiting follow-up</h2>")
+                .doesNotContain("<h2>Request updates</h2>", "No notifications on this page.");
+    }
+
+    private static SottoIdentity signIn(String user) {
+        var identity = new SottoIdentity("https://sotto.test/integrations/access/oidc", user);
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(identity, null, List.of()));
+        return identity;
+    }
+
+    private String notificationsPage() throws Exception {
+        return mvc.perform(get("/orgs/" + ORG + "/notifications"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+    }
+  
+  @Test
     void browserTitleIdentifiesTheOrganisation() throws Exception {
         for (var org : List.of("team-alpha", "team-beta")) {
             when(notifications.inbox(actor, org, 1))
