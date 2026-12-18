@@ -1391,6 +1391,24 @@ class RequestReviewNavigationTest {
         verify(renewals).act(reviewer, id, AccessRequests.Action.DECLINE, null);
     }
 
+    @Test
+    void anEmptyLaterRenewalQueuePageLinksBackToTheFirstPage() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var reviewer = signIn("reviewer");
+        var queue = QUEUE + "/renewals";
+        when(renewals.queue(reviewer, ORG, 1))
+                .thenReturn(new RenewalRequests.QueuePage(List.of(), false));
+        when(renewals.queue(reviewer, ORG, 2))
+                .thenReturn(new RenewalRequests.QueuePage(List.of(), false));
+
+        assertThat(page(queue)).doesNotContain("Go to first page");
+        var html = page(queue + "?page=2");
+        assertThat(html).contains("No renewals to review on this page.");
+        assertThat(link(html, "Go to first page")).isEqualTo(queue);
+        assertThat(link(html, "Previous")).isEqualTo(queue + "?page=1");
+    }
+
     private static SottoIdentity signIn(String user) {
         var identity = new SottoIdentity("https://sotto.test/integrations/access/oidc", user);
         SecurityContextHolder.getContext().setAuthentication(
