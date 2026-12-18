@@ -248,7 +248,7 @@ class CatalogueViewTest {
         var form = Pattern.compile("<form method=\"get\" action=\"" + CATALOGUE + "\" role=\"search\" aria-label=\"Search environments\">(.*?)</form>", Pattern.DOTALL)
                 .matcher(empty);
         assertThat(form.find()).as("catalogue search form").isTrue();
-        assertThat(form.group(1)).contains("Search by environment label", "type=\"search\" name=\"q\"");
+        assertThat(form.group(1)).contains("<label for=\"catalogue-search\">Search by environment label</label>", "id=\"catalogue-search\"", "type=\"search\" name=\"q\"", "<button type=\"submit\">Search</button>");
 
         var cleared = mvc.perform(get(CATALOGUE))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
