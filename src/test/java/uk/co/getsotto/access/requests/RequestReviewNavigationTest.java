@@ -731,7 +731,7 @@ class RequestReviewNavigationTest {
         var reviewer = signIn("reviewer");
         when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
 
-        assertThat(page(queue)).doesNotContain("Go to page one");
+        assertThat(page(QUEUE)).doesNotContain("Go to first page");
     }
 
     @ParameterizedTest
@@ -1402,7 +1402,7 @@ class RequestReviewNavigationTest {
         when(renewals.queue(reviewer, ORG, 2))
                 .thenReturn(new RenewalRequests.QueuePage(List.of(), false));
 
-        assertThat(page(queue)).doesNotContain("Go to page one");
+        assertThat(page(QUEUE)).doesNotContain("Go to first page");
         var html = page(queue + "?page=2");
         assertThat(html).contains("No renewals to review on this page.");
         assertThat(link(html, "Go to page one")).isEqualTo(queue + "?page=1");
