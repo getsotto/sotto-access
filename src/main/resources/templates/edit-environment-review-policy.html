@@ -49,7 +49,7 @@
         <p>Required approvals: <span th:text="${threshold}"></span></p>
         <p th:each="group : ${groups}" th:if="${group.id == reviewerGroupId}">
             Reviewer group <span th:text="${group.label}"></span>
-            · <span th:text="|${group.size} members|"></span>
+            · <span th:text="|${group.size} ${group.size == 1 ? 'member' : 'members'}|"></span>
         </p>
         <pre th:text="${instructions}"></pre>
     </section>
