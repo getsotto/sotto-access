@@ -82,8 +82,9 @@ class ConnectionSetupViewTest {
         var recovered = mvc.perform(get(path).session(session)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(recovered).contains("Connected to Sotto.",
-                "href=\"/orgs/team/environments\">Requestable environments</a>")
-                .doesNotContain("Retry connection check");
+        "<title>Organisation connection · team · Sotto Access</title>",
+        "href=\"/orgs/team/environments\">Requestable environments</a>")
+        .doesNotContain("Retry connection check");
     }
 
     @ParameterizedTest
@@ -98,8 +99,9 @@ class ConnectionSetupViewTest {
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(html).contains("The connection is temporarily unavailable.",
-                "Open the setup link from Sotto again. If it has expired, start a fresh setup there.")
-                .doesNotContain("Retry setup", CODE, failure.getMessage());
+        "<title>Organisation connection · Sotto Access</title>",
+        "Open the setup link from Sotto again. If it has expired, start a fresh setup there.")
+        .doesNotContain("Retry setup", CODE, failure.getMessage());
         verify(connections).stage(CODE);
         verifyNoMoreInteractions(connections);
     }
@@ -131,7 +133,8 @@ class ConnectionSetupViewTest {
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", receipt));
         var earlier = mvc.perform(get(receipt).session(session))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(earlier).contains("Retry setup");
+        assertThat(earlier).contains("Retry setup",
+        "<title>Organisation connection · team · Sotto Access</title>");
 
         for (int i = 1; i <= 8; i++) {
             var code = CODE + "-" + i;
