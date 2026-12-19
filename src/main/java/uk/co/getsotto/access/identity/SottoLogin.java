@@ -113,7 +113,7 @@ class SottoLogin {
         http.authorizeHttpRequests(routes -> routes
                 .requestMatchers("/access/setup", "/access/setup/retry", "/access/setup/results/{id}",
                         "/js/access-setup.js", "/js/request-link.js", "/js/request-history-time.js",
-                        "/js/request-reason.js").permitAll()
+                        "/js/request-reason.js", "/js/environment-label.js").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/orgs/{org}/connection", "/orgs/{org}/reviewer-groups",
                         "/orgs/{org}/environments", "/orgs/{org}/environments/{env}", "/orgs/{org}/environments/{env}/unpublish",
                         "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/environments/{env}/review-policy", "/orgs/{org}/reviews", "/orgs/{org}/reviews/next",

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Requestable environments · Sotto Access</title>
     <link rel="stylesheet" href="/css/access.css">
+    <script src="/js/environment-label.js" defer></script>
 </head>
 <body>
 <main>
@@ -59,11 +60,12 @@
                        th:aria-describedby="${invalidEnvironment ? 'publication-error' : null}">
             </label>
             <label>Member-visible label
-                <input name="label" required th:value="${enteredLabel}"
+                <input id="label" name="label" required th:value="${enteredLabel}"
                        th:aria-invalid="${invalidLabel ? 'true' : null}"
                        th:aria-describedby="${invalidLabel ? 'publication-error label-help' : 'label-help'}">
             </label>
             <small id="label-help">Choose a label members can recognise, up to 120 characters.</small>
+            <small id="label-count" role="status" data-limit="120" hidden></small>
             <button type="submit">Publish environment</button>
         </form>
     </section>
