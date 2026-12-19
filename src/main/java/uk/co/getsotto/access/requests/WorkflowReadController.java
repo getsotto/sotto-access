@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.requests;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.List;
@@ -50,11 +51,16 @@ class WorkflowReadController {
     record Page<T>(List<T> items, String nextCursor) {}
     record Environment(String id, String label) {}
     record OwnRequest(UUID id, String label, String environment, String state, Instant submittedAt) {}
-    record Review(UUID id, String label, String requester, Instant submittedAt, Instant approvedAt) {}
+    record ApprovalProgress(int required, long recorded) {}
+    record Review(UUID id, String label, String requester, Instant submittedAt, Instant approvedAt,
+                  @JsonInclude(JsonInclude.Include.NON_NULL) ApprovalProgress approvalProgress) {}
     record Reviews(List<Review> items, String nextCursor, boolean reviewAllowed) {}
     record Transition(String state, String actor, Instant at, String closureReason, String declineNote) {}
     record History(UUID id, String organisation, String environment, String label, String requester, String reason,
-                   String state, List<Transition> events) {}
+                   String state, List<Transition> events,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) AccessRequests.Temporary temporaryAccess,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) String browserPath,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) ApprovalProgress approvalProgress) {}
     private record Scope(SottoIdentity actor, String org, String collection) {}
     private static final class UnsupportedVersion extends RuntimeException {}
     private static final class InvalidInput extends RuntimeException {}
@@ -99,7 +105,8 @@ class WorkflowReadController {
         };
         var page = requests.workflowQueue(scope.actor(), org, requestPosition(scope, cursor), awaiting);
         var items = page.entries().stream().map(entry ->
-                new Review(entry.id(), entry.label(), entry.requester(), entry.submittedAt(), entry.approvedAt())).toList();
+                new Review(entry.id(), entry.label(), entry.requester(), entry.submittedAt(), entry.approvedAt(),
+                        entry.requiredApprovals() > 1 ? new ApprovalProgress(entry.requiredApprovals(), entry.approvalCount()) : null)).toList();
         return new Reviews(items, page.hasNext()
                 ? encode(scope, new Position(items.getLast().submittedAt().toString(), items.getLast().id().toString())) : null,
                 page.reviewAllowed());
@@ -113,8 +120,12 @@ class WorkflowReadController {
         var record = detail.request();
         var events = detail.history().stream().map(event ->
                 new Transition(event.state(), event.actor(), event.at(), event.closureReason(), event.declineNote())).toList();
+        String path = detail.canReview() && (detail.temporary() != null || record.reviewPolicy().requiresBrowser())
+                ? browserPath(request, requestId) : null;
+        var progress = detail.reviewProgress();
+        var approvals = progress == null ? null : new ApprovalProgress(progress.required(), progress.votes().size());
         return new History(requestId, detail.org(), detail.environmentId(), record.label(), record.requester(),
-                record.reason(), record.state(), events);
+                record.reason(), record.state(), events, detail.temporary(), path, approvals);
     }
 
     private Scope scope(String version, String org, String collection, HttpServletRequest request) {
@@ -134,6 +145,10 @@ class WorkflowReadController {
         var bearer = BEARER.matcher(values.nextElement());
         if (values.hasMoreElements() || !bearer.matches()) throw new WorkflowDelegation.Invalid();
         return bearer.group(1);
+    }
+
+    static String browserPath(HttpServletRequest request, UUID id) {
+        return request.getContextPath() + "/requests/" + id;
     }
 
     static UUID requestId(String id) {

@@ -2,6 +2,7 @@ package uk.co.getsotto.access.organisations;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -233,6 +234,28 @@ public class OrganisationConnections {
 
     public GrantCheck checkGrant(String org, String environment, String requester) {
         return withActive(org, (attempt, token) -> new GrantCheck(attempt, sotto.grantStatus(org, token, environment, requester)));
+    }
+
+    public record DeadlineCheck(UUID activeAttempt, ConnectionApi.DeadlineObservation observation) {}
+
+    public ConnectionApi.ReviewerThreshold reviewerThreshold(String org, UUID expectedAttempt, String environment,
+                                                            String requester, int threshold, List<String> candidateIds) {
+        return withActive(org, (attempt, token) -> {
+            if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();
+            return sotto.reviewerThreshold(org, token, environment, requester, threshold, candidateIds);
+        });
+    }
+
+    public boolean temporarySupported(String org, UUID expectedAttempt, String environment, String requester) {
+        return withActive(org, (attempt, token) -> {
+            if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();
+            return sotto.grantDeadlineStatus(org, token, environment, requester, null).supported();
+        });
+    }
+
+    public DeadlineCheck checkGrantDeadline(String org, String environment, String requester, Long trackedGeneration) {
+        return withActive(org, (attempt, token) -> new DeadlineCheck(attempt,
+                sotto.grantDeadlineStatus(org, token, environment, requester, trackedGeneration)));
     }
 
     public ReadinessCheck readiness(String org, SottoIdentity actor, String environment) {

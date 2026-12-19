@@ -9,9 +9,18 @@
     <script src="/js/request-history-time.js" defer></script>
 </head>
 <body>
-<main>
+<main th:with="temporary=${detail.temporary()}">
     <h1 th:text="${detail.request.label}"></h1>
-    <a th:if="${detail.mine}" th:href="@{/orgs/{org}/my-requests(org=${detail.org})}">My requests</a>
+    <section th:with="policy=${detail.request.reviewPolicy}">
+        <h2>Review policy</h2>
+        <p th:text="${policy.versionLabel()}"></p>
+        <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
+    </section>
+    <a th:if="${detail.mine}" th:href="${completedPage != null}
+                ? (${completedPage > 1} ? @{/orgs/{org}/my-requests/completed(org=${detail.org},page=${completedPage})}
+                                        : @{/orgs/{org}/my-requests/completed(org=${detail.org})})
+                : (${openPage != null and openPage > 1} ? @{/orgs/{org}/my-requests(org=${detail.org},page=${openPage})}
+                                                        : @{/orgs/{org}/my-requests(org=${detail.org})})">My requests</a>
     <p th:if="${requestActionNotice}" role="status" th:text="${requestActionNotice}"></p>
     <p th:unless="${detail.eligibility.submit}">You can view existing request history during the Sotto Cloud export window.</p>
     <label id="request-time-zone" class="screen-only" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
@@ -19,17 +28,83 @@
         <dt>Status</dt><dd th:text="${detail.request.state}"></dd>
         <dt>Submitted</dt><dd><time th:datetime="${detail.history[0].at}"
             th:text="${#temporals.format(detail.history[0].at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></dd>
-        <dt>Requested by</dt><dd th:text="${detail.request.requester}"></dd>
+        <dt>Requested by</dt><dd class="requester" th:text="${detail.request.requester}"></dd>
+        <dt>Sotto environment ID</dt><dd class="environment-id" th:text="${detail.environmentId}"></dd>
         <th:block th:if="${detail.request.reason != null}">
             <dt>Reason for requesting access</dt><dd class="reason" th:text="${detail.request.reason}"></dd>
+        </th:block>
+        <th:block th:if="${temporary != null}">
+            <th:block th:if="${temporary.requestedEnd != null}">
+                <dt>Requested end</dt>
+                <dd><time data-exact-time th:datetime="${temporary.requestedEnd}"
+                          th:text="${temporary.requestedEnd}"></time>
+                    <span th:if="${requestedDuration}" th:text="|(${requestedDuration} from submission)|"></span></dd>
+            </th:block>
+            <th:block th:if="${temporary.approvedEnd != null}">
+                <dt>Approved end</dt>
+                <dd><time data-exact-time th:datetime="${temporary.approvedEnd}"
+                          th:text="${temporary.approvedEnd}"></time>
+                    <span th:if="${approvedDuration}" th:text="|(${approvedDuration} from approval)|"></span></dd>
+            </th:block>
+            <th:block th:if="${temporary.recordedEnd != null}">
+                <dt>Recorded grant deadline</dt>
+                <dd><time data-exact-time th:datetime="${temporary.recordedEnd}"
+                          th:text="${temporary.recordedEnd}"></time></dd>
+            </th:block>
+            <th:block th:if="${temporary.status != null}">
+                <dt>Temporary access status</dt>
+                <dd th:switch="${temporary.status}">
+                    <span th:case="'scheduled'">Removal is scheduled in Sotto.</span>
+                    <span th:case="'overdue_mismatch'">The recorded deadline differs from the approved end and is overdue for removal. Access may still be active.</span>
+                    <span th:case="'overdue'">The grant is overdue for removal. Access may still be active.</span>
+                    <span th:case="'removed'">Sotto confirmed removal of the temporary grant.</span>
+                    <span th:case="'mismatch'">The grant in Sotto differs from the approved temporary access.</span>
+                    <span th:case="'permanent'">Sotto reports a permanent grant.</span>
+                    <span th:case="'unavailable'">The current grant status is unavailable.</span>
+                    <span th:case="'granted_without_approval'">Sotto reports a grant issued before temporary terms were approved.</span>
+                    <span th:case="'awaiting_grant'">Awaiting a temporary grant in Sotto.</span>
+                    <span th:case="*">The current grant status is unavailable.</span>
+                </dd>
+            </th:block>
         </th:block>
     </dl>
     <p th:if="${detail.needsReviewer}">Your request is still pending. Another admin or owner is needed to review it.
         <a th:href="${detail.membersUrl}">Manage members in Sotto</a></p>
+    <section th:if="${detail.reviewProgress != null}" th:with="progress=${detail.reviewProgress}">
+        <h2>Reviewer approvals</h2>
+        <p th:text="|${progress.votes.size()} recorded · ${progress.required} eligible approvals required|"></p>
+        <p th:if="${detail.request.state == 'Pending'}">Access rechecks the recorded voters in Sotto before finalising. If a check is unavailable, an eligible reviewer can submit their recorded decision again to retry.</p>
+        <p th:if="${detail.request.state == 'Pending' and progress.limitGuidance() != null}"
+           th:text="${progress.limitGuidance()}"></p>
+        <p th:if="${detail.request.state == 'Pending' and progress.deadlineGuidance() != null}"
+           th:text="${progress.deadlineGuidance()}"></p>
+        <ol th:unless="${progress.votes.isEmpty()}">
+            <li th:each="vote : ${progress.votes}">
+                <span th:text="${vote.reviewer}"></span> ·
+                <time th:datetime="${vote.at}" th:text="${#temporals.format(vote.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+                <span th:if="${vote.approvedEnd != null}" th:text="| · Ends ${vote.approvedEnd}|"></span>
+            </li>
+        </ol>
+    </section>
+    <p id="approval-end-error" th:if="${approvalEndError}" role="alert" th:text="${approvalEndError}"></p>
     <th:block th:if="${detail.canReview()}"
               th:with="actionPath=${page > 1} ? @{/requests/{id}/actions(id=${id},page=${page})} : @{/requests/{id}/actions(id=${id})}">
-        <form method="post" th:action="${actionPath}" class="screen-only">
-            <button type="submit" name="action" value="approve">Approve request</button>
+        <p th:if="${temporary != null and !detail.temporaryAvailable()}">
+            Temporary approval is currently unavailable for this environment.</p>
+        <form th:if="${temporary == null or detail.temporaryAvailable()}"
+              method="post" th:action="${actionPath}" class="screen-only"
+              th:classappend="${temporary != null and detail.temporaryAvailable()} ? 'publication'">
+            <th:block th:if="${temporary != null and detail.temporaryAvailable()}">
+                <label for="approved-end">Approved access end time</label>
+                <small id="approved-end-help">Review the requested end and adjust it if needed.
+                    Enter an ISO 8601 date and time with a UTC offset, such as 2027-01-15T17:00:00Z (UTC).</small>
+                <input id="approved-end" name="approvedEnd" type="text" required
+                       th:value="${approvedEnd != null ? approvedEnd : temporary.requestedEnd}"
+                       th:aria-describedby="${approvalEndError != null ? 'approval-end-error approved-end-help' : 'approved-end-help'}"
+                       th:aria-invalid="${approvalEndError != null ? 'true' : null}">
+            </th:block>
+            <button type="submit" name="action" value="approve"
+                    th:text="${detail.reviewProgress != null ? 'Record approval' : 'Approve request'}">Approve request</button>
         </form>
         <form method="post" th:action="${actionPath}" class="publication decline-request screen-only">
             <label for="decline-note">Decline note (optional)</label>
@@ -54,9 +129,12 @@
            th:href="@{${navigation.path('/orgs/{org}/environments/{env}', detail.org, detail.environmentId)}}">Open published environment</a>
         <a th:href="@{${navigation.path('/orgs/{org}/environments', detail.org)}}">Requestable environments</a>
     </p>
-    <section th:if="${detail.request.state == 'Approved'}">
+    <p th:if="${detail.approvalElapsed()}">The approved period has ended. Access is checking whether Sotto issued a matching grant.</p>
+    <section th:if="${detail.request.state == 'Approved' and !detail.approvalElapsed()}">
         <h2>Awaiting grant in Sotto</h2>
         <p>An organisation admin or owner with the environment key can share it with the requester in Sotto.</p>
+        <p th:if="${temporary != null and temporary.approvedEnd != null}">
+            When sharing the key in Sotto, set the grant deadline to the approved end shown above.</p>
         <a th:href="${detail.environmentUrl}">Open environment in Sotto</a>
     </section>
     <section th:if="${detail.request.state == 'Fulfilled' or detail.request.state == 'Access already granted'}">

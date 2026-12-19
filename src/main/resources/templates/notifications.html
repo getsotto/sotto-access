@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Notifications · Sotto Access</title>
+    <title th:text="|Notifications · ${org} · Sotto Access|">Notifications · Sotto Access</title>
     <link rel="stylesheet" href="/css/access.css">
     <script th:if="${inbox != null and !inbox.notices.isEmpty()}" src="/js/request-history-time.js" defer></script>
 </head>
@@ -30,13 +30,16 @@
             <p>Ask a Sotto environment key holder to grant access.</p>
             <a th:href="@{/orgs/{org}/reviews/awaiting-grant(org=${org})}">Open Awaiting grant</a>
         </section>
-        <p th:if="${inbox.enabled and inbox.notices.isEmpty() and inbox.grantDigest == null}">No notifications on this page.</p>
+        <p th:if="${inbox.enabled and inbox.notices.isEmpty() and inbox.grantDigest == null}">
+            No notifications on this page.
+            <a th:if="${page > 2}" th:href="${inboxPath}">Go to first page</a>
+        </p>
         <label th:unless="${inbox.notices.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
         <ul th:unless="${inbox.notices.isEmpty()}">
             <li th:each="notice : ${inbox.notices}">
-                <a th:href="@{/requests/{id}(id=${notice.request})}"
-                   th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></a>
-                · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+                <a th:href="@{/requests/{id}(id=${notice.request})}"><span
+                   th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></span>
+                    · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></a>
             </li>
         </ul>
         <nav aria-label="Notification pages" th:if="${inbox.enabled and (page > 1 or inbox.hasNext)}">

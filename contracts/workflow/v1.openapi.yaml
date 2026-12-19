@@ -95,6 +95,7 @@ paths:
     post:
       operationId: submitRequest
       summary: Submit an access request as the signed-in person
+      description: When a new request requires custom review instructions, the API returns a conflict with the environment browserPath.
       security: [{ actionDelegation: [] }]
       parameters:
         - $ref: '#/components/parameters/Organisation'
@@ -125,6 +126,7 @@ paths:
     post:
       operationId: actOnRequest
       summary: Approve, decline or withdraw a request in the expected state
+      description: Temporary approvals and reviewer decisions on requests with custom review instructions require a browser session. An authorised attempt in the expected state returns a conflict with a browserPath.
       security: [{ actionDelegation: [] }]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -196,7 +198,7 @@ components:
               state: { type: string }
           example: { id: 8b0af01f-a026-46cf-a6c1-38353bd93fb0, state: Approved }
     ActionConflict:
-      description: Stale expected state, mismatched key payload or readiness conflict
+      description: Stale expected state, mismatched key payload, readiness conflict or an action requiring a browser
       content:
         application/json:
           schema:
@@ -205,7 +207,16 @@ components:
             properties:
               error: { type: string, const: conflict }
               currentState: { type: [string, 'null'] }
-          example: { error: conflict, currentState: Withdrawn }
+              browserPath:
+                $ref: '#/components/schemas/BrowserPath'
+                description: Open this path when present to continue the action in the browser. A handoff does not consume the retry key.
+          examples:
+            staleState:
+              value: { error: conflict, currentState: Withdrawn }
+            customInstructions:
+              value: { error: conflict, currentState: null, browserPath: /orgs/team/environments/dev }
+            reviewerDecision:
+              value: { error: conflict, currentState: Pending, browserPath: /requests/8b0af01f-a026-46cf-a6c1-38353bd93fb0 }
     Invalid:
       description: Invalid identifier, state, cursor, action payload or retry key
       content:
@@ -300,6 +311,18 @@ components:
               requester: { type: string }
               submittedAt: { type: string, format: date-time }
               approvedAt: { type: [string, 'null'], format: date-time }
+              approvalProgress: { $ref: '#/components/schemas/ApprovalProgress' }
+    ApprovalProgress:
+      type: object
+      description: Recorded votes and the policy threshold. Access rechecks voter eligibility at finalisation.
+      required: [required, recorded]
+      properties:
+        required: { type: integer, minimum: 2, maximum: 10 }
+        recorded: { type: integer, minimum: 0 }
+    BrowserPath:
+      type: string
+      description: A path from the Access origin. Open it in a browser using the normal Access sign-in.
+      examples: [/requests/8b0af01f-a026-46cf-a6c1-38353bd93fb0]
     History:
       type: object
       required: [id, organisation, environment, label, requester, reason, state, events]
@@ -311,6 +334,21 @@ components:
         requester: { type: string }
         reason: { type: [string, 'null'] }
         state: { type: string }
+        browserPath:
+          $ref: '#/components/schemas/BrowserPath'
+          description: Present when the caller can review a pending request that requires browser review.
+        approvalProgress: { $ref: '#/components/schemas/ApprovalProgress' }
+        temporaryAccess:
+          description: The request decision and the latest separate grant observation, when temporary access was requested.
+          type: object
+          required: [requestedEnd, approvedEnd, status, recordedEnd]
+          properties:
+            requestedEnd: { type: string, format: date-time }
+            approvedEnd: { type: [string, 'null'], format: date-time }
+            status:
+              type: [string, 'null']
+              enum: [null, awaiting_grant, permanent, scheduled, overdue, overdue_mismatch, mismatch, removed, unavailable, granted_without_approval]
+            recordedEnd: { type: [string, 'null'], format: date-time }
         events:
           type: array
           items:

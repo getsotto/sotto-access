@@ -18,11 +18,12 @@
     <nav aria-label="Request queues">
         <a th:href="${pendingPath}" th:aria-current="${awaitingGrant ? null : 'page'}">Pending requests</a>
         <a th:href="${awaitingPath}" th:aria-current="${awaitingGrant ? 'page' : null}">Awaiting grant</a>
+        <a th:href="@{/orgs/{org}/reviews/renewals(org=${org})}">Renewals</a>
     </nav>
     <p th:unless="${queue.reviewAllowed}">Your current Sotto Cloud eligibility allows reading request history. Review actions are unavailable.</p>
     <p th:if="${queue.entries.isEmpty()}">
         <th:block th:text="${awaitingGrant ? 'No approved requests awaiting a grant on this page.' : 'No pending requests to review on this page.'}"></th:block>
-        <a th:if="${page > 2}" th:href="${queuePath}">Go to first page</a>
+        <a th:if="${page > 1}" th:href="${queuePath}">Go to first page</a>
     </p>
     <label th:unless="${queue.entries.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
     <ul th:unless="${queue.entries.isEmpty()}">
@@ -33,6 +34,9 @@
                th:aria-label="|${entry.label}, requested by ${entry.requester}|" th:text="${entry.label}"></a>
             · <span th:text="${entry.requester}"></span>
             · <th:block th:if="${awaitingGrant}">Submitted </th:block><time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+            <th:block th:if="${!awaitingGrant and entry.requiredApprovals > 1}">
+                · <span th:text="|${entry.approvalCount} recorded · ${entry.requiredApprovals} eligible approvals required|"></span>
+            </th:block>
             <th:block th:if="${awaitingGrant and entry.approvedAt != null}">
                 · Approved <time th:datetime="${entry.approvedAt}" th:text="${#temporals.format(entry.approvedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
             </th:block>

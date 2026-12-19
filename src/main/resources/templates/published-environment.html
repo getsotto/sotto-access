@@ -20,14 +20,30 @@
     <section th:if="${page.grantPresent}">
         <p>You already have a grant for this environment.</p>
         <a th:href="${page.environmentUrl}">Open in Sotto</a>
+        <p th:if="${page.submissionAllowed}">
+            <a th:href="@{/orgs/{org}/environments/{env}/renewals(org=${org},env=${environment})}">Renew temporary access</a>
+        </p>
     </section>
     <section th:if="${page.submissionAllowed and !page.grantPresent and !page.reviewerAvailable and (page.open == null or page.open.state == 'Pending')}">
-        <p>Another admin or owner is needed to review your request.</p>
+        <p th:if="${!page.reviewPolicy.usesReviewerThreshold()}">Another admin or owner is needed to review your request.</p>
+        <p th:if="${page.reviewPolicy.usesReviewerThreshold()}"
+           th:text="${page.problem ?: 'Sotto could not confirm enough eligible reviewers for this request.'}"></p>
         <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
     </section>
-    <form th:if="${page.canSubmit()}" th:with="hasReasonError=${page.problem != null}" method="post" class="publication"
+    <section th:with="policy=${page.reviewPolicy}">
+        <h2>Review policy</h2>
+        <p th:text="${policy.versionLabel()}"></p>
+        <p th:if="${policy.reviewerThreshold() > 1}"
+           th:text="|${policy.reviewerThreshold()} eligible reviewers must approve this request.|"></p>
+        <p th:if="${policy.reviewerGroupId != null}">Approval must come from the assigned reviewer group.</p>
+        <p th:if="${policy.instructions != null}" class="reason" th:text="${policy.instructions}"></p>
+    </section>
+    <p th:if="${submissionError}" role="alert" th:text="${submissionError}"></p>
+    <p id="request-end-error" th:if="${requestEndError}" role="alert" th:text="${requestEndError}"></p>
+    <form th:if="${page.canSubmit()}" th:with="hasReasonError=${page.problem != null and submissionError == null}" method="post" class="publication"
           th:action="@{${navigation.path('/orgs/{org}/environments/{environment}/requests', org, environment)}}">
+        <input type="hidden" name="policyVersion" th:value="${page.reviewPolicy.formVersion()}">
         <label for="reason">Reason for requesting access (optional)</label>
         <small id="reason-help">Use up to 500 characters. Keep credentials and other secrets out of your reason.</small>
         <p id="reason-error" th:if="${hasReasonError}" role="alert" th:text="${page.problem}"></p>
@@ -35,6 +51,18 @@
                   th:aria-describedby="${hasReasonError ? 'reason-error reason-help' : 'reason-help'}"
                   th:aria-invalid="${hasReasonError ? 'true' : null}" th:text="${reason}"></textarea>
         <small id="reason-count" role="status" data-limit="500" hidden></small>
+        <th:block th:if="${page.temporaryAvailable() or (requestedEnd != null and !requestedEnd.isBlank())}">
+            <label for="requested-end">Access end time (optional)</label>
+            <small id="requested-end-help">
+                <span th:if="${page.temporaryAvailable()}">Leave blank for permanent access. Enter an ISO 8601 date and time
+                    with a UTC offset, such as 2027-01-15T17:00:00Z (UTC) or 2027-01-15T18:00:00+01:00.</span>
+                <span th:unless="${page.temporaryAvailable()}">Temporary requests are currently unavailable.
+                    Clear the end time only if you want to request permanent access.</span>
+            </small>
+            <input id="requested-end" name="requestedEnd" type="text" th:value="${requestedEnd}"
+                   th:aria-describedby="${requestEndError != null ? 'request-end-error requested-end-help' : 'requested-end-help'}"
+                   th:aria-invalid="${requestEndError != null ? 'true' : null}">
+        </th:block>
         <button type="submit">Request access for myself</button>
     </form>
     <p>Share the address of the <a th:href="@{/orgs/{org}/environments/{environment}(org=${org},environment=${environment})}">published environment</a>

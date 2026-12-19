@@ -1,5 +1,9 @@
 package uk.co.getsotto.access.sotto;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -76,6 +80,39 @@ public class ConnectionApi {
                 explicitlyAllowed(data, "unpublish"));
     }
 
+    public enum ReviewerThreshold { SUFFICIENT, INSUFFICIENT, TEMPORARILY_UNKNOWN }
+
+    public ReviewerThreshold reviewerThreshold(String org, String token, String environment, String requester,
+                                               int threshold, List<String> candidateIds) throws SottoClient.Failure {
+        if (!identifier(environment) || !identifier(requester) || threshold < 1 || threshold > 10) {
+            throw new IllegalArgumentException("Invalid reviewer threshold request");
+        }
+        if (candidateIds != null && (candidateIds.size() > 50
+                || candidateIds.stream().anyMatch(id -> id == null || id.isEmpty() || id.indexOf(0) >= 0))) {
+            throw new IllegalArgumentException("Invalid reviewer candidate IDs");
+        }
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        var payload = candidateIds == null ? Map.of("threshold", threshold)
+                : Map.of("threshold", threshold, "candidate_ids", List.copyOf(candidateIds));
+        JsonNode data;
+        try {
+            data = client.scopedPost(credential, "environments/" + environment + "/members/" + requester
+                    + "/reviewer-threshold", payload, JsonNode.class);
+        } catch (SottoClient.Failure failure) {
+            if (failure.kind() == SottoClient.Kind.NOT_FOUND
+                    && (failure.code() == null || "not_found".equals(failure.code()))) {
+                return ReviewerThreshold.TEMPORARILY_UNKNOWN;
+            }
+            throw failure;
+        }
+        return switch (data.path("status").asString("")) {
+            case "sufficient" -> ReviewerThreshold.SUFFICIENT;
+            case "insufficient" -> ReviewerThreshold.INSUFFICIENT;
+            case "temporarily_unknown" -> ReviewerThreshold.TEMPORARILY_UNKNOWN;
+            default -> throw invalid();
+        };
+    }
+
     public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }
 
     public GrantStatus grantStatus(String org, String token, String environment, String user) throws SottoClient.Failure {
@@ -87,6 +124,76 @@ public class ConnectionApi {
         if (!member && granted) throw invalid();
         if (!member) return GrantStatus.REQUESTER_LEFT;
         return granted ? GrantStatus.GRANTED : GrantStatus.ABSENT;
+    }
+
+    public enum DeadlineStatus { PERMANENT, SCHEDULED, OVERDUE, REMOVED, UNAVAILABLE }
+
+    public record DeadlineObservation(DeadlineStatus status, Long generation, Instant deadlineAt, boolean supported, Long deadlineRevision) {
+        public DeadlineObservation(DeadlineStatus status, Long generation, Instant deadlineAt, boolean supported) {
+            this(status, generation, deadlineAt, supported, null);
+        }
+        public DeadlineObservation(DeadlineStatus status, Long generation) {
+            this(status, generation, null, false);
+        }
+    }
+
+    public DeadlineObservation grantDeadlineStatus(String org, String token, String environment, String user,
+                                                    Long trackedGeneration) throws SottoClient.Failure {
+        if (!identifier(environment) || !identifier(user) || (trackedGeneration != null && trackedGeneration <= 0))
+            throw new IllegalArgumentException("Invalid grant deadline target");
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        String route = "environments/" + environment + "/members/" + user
+                + "/grant-deadline-status?include_deadline=true";
+        if (trackedGeneration != null) route += "&grant_generation=" + trackedGeneration;
+        route += "&include_revision=true";
+        JsonNode data;
+        try {
+            data = client.scopedGet(credential, route, JsonNode.class);
+        } catch (SottoClient.Failure failure) {
+            if (failure.kind() == SottoClient.Kind.NOT_FOUND
+                    && (failure.code() == null || "not_found".equals(failure.code()))) {
+                return new DeadlineObservation(DeadlineStatus.UNAVAILABLE, null);
+            }
+            throw failure;
+        }
+        var status = switch (data.path("status").asString("")) {
+            case "permanent" -> DeadlineStatus.PERMANENT;
+            case "scheduled" -> DeadlineStatus.SCHEDULED;
+            case "overdue" -> DeadlineStatus.OVERDUE;
+            case "removed" -> DeadlineStatus.REMOVED;
+            case "unavailable" -> DeadlineStatus.UNAVAILABLE;
+            default -> throw invalid();
+        };
+        var generation = data.path("grant_generation");
+        boolean supported = data.has("deadline_at");
+        Instant deadline = readDeadline(data.path("deadline_at"));
+        boolean dated = status == DeadlineStatus.SCHEDULED || status == DeadlineStatus.OVERDUE || status == DeadlineStatus.REMOVED;
+        if (supported && dated != (deadline != null)) throw invalid();
+        if (generation.isNull() && status == DeadlineStatus.UNAVAILABLE && deadline == null)
+            return new DeadlineObservation(status, null, null, supported);
+        long value = generation.asLong(-1);
+        if (!generation.isIntegralNumber() || !generation.canConvertToLong() || value <= 0
+                || (trackedGeneration != null && value != trackedGeneration)) throw invalid();
+        var revision = data.path("deadline_revision");
+        Long deadlineRevision = null;
+        if (!revision.isMissingNode() && !revision.isNull()) {
+            if (!revision.isIntegralNumber() || !revision.canConvertToLong() || revision.asLong(-1) < 0) throw invalid();
+            deadlineRevision = revision.asLong();
+        }
+        return new DeadlineObservation(status, value, deadline, supported, deadlineRevision);
+    }
+
+    private static Instant readDeadline(JsonNode deadline) throws SottoClient.Failure {
+        if (deadline.isMissingNode() || deadline.isNull()) return null;
+        if (!deadline.isString()) throw invalid();
+        String value = deadline.asString("");
+        if (!value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?([Zz]|[+-][0-9]{2}:[0-9]{2})"))
+            throw invalid();
+        try {
+            return OffsetDateTime.parse(value).toInstant();
+        } catch (DateTimeParseException failure) {
+            throw invalid();
+        }
     }
 
     /** Freshly verified for one request. The scoped credential stays inside this adapter. */

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en-GB" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Edit review policy · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Edit review policy</h1>
+    <p th:text="${environmentLabel}"></p>
+    <p>Changes apply to new requests. Existing requests keep the policy in effect when they were submitted.</p>
+    <section>
+        <h2>Current policy</h2>
+        <p>Required approvals: <span th:text="${currentThreshold}"></span></p>
+        <p th:if="${currentReviewerGroup != null}">Reviewer group <span th:text="${currentReviewerGroup}"></span></p>
+        <p th:if="${currentInstructions == null and currentReviewerGroup == null and currentThreshold == 1}">Built-in policy</p>
+        <pre th:if="${currentInstructions != null}" th:text="${currentInstructions}"></pre>
+    </section>
+    <p id="policy-problem" th:if="${problem}" role="alert" th:text="${problem}"></p>
+    <form method="post" th:action="@{${editorPath}}" class="publication">
+        <input type="hidden" name="attempt" th:value="${attempt}">
+        <input type="hidden" name="publicationVersion" th:value="${publicationVersion}">
+        <input type="hidden" name="version" th:value="${version}">
+        <label for="instructions">Review instructions</label>
+        <textarea id="instructions" name="instructions" rows="6" th:text="${instructions}"
+                  th:aria-invalid="${invalidInstructions ? 'true' : null}"
+                  th:aria-describedby="${invalidInstructions ? 'policy-problem policy-help' : 'policy-help'}"></textarea>
+        <small id="policy-help">Enter up to 1,000 characters. Reviewers see these instructions when deciding new requests.</small>
+        <label for="reviewerThreshold">Required approvals</label>
+        <input id="reviewerThreshold" name="reviewerThreshold" type="number" min="1" max="10" required th:value="${threshold}"
+               th:aria-invalid="${invalidThreshold ? 'true' : null}"
+               th:aria-describedby="${invalidThreshold ? 'policy-problem threshold-help' : 'threshold-help'}">
+        <small id="threshold-help">Enter a number from 1 to 10. Multiple approvals require a connection to Sotto Cloud.</small>
+        <label for="reviewerGroupId">Reviewer group</label>
+        <select id="reviewerGroupId" name="reviewerGroupId" th:aria-invalid="${invalidGroup ? 'true' : null}"
+                th:aria-describedby="${invalidGroup ? 'policy-problem' : null}">
+            <option value="">All eligible reviewers</option>
+            <option th:each="group : ${groups}" th:value="${group.id}" th:selected="${group.id == reviewerGroupId}"
+                    th:text="${group.label}"></option>
+        </select>
+        <button type="submit" name="action" value="preview">Preview</button>
+        <button type="submit" name="action" value="save">Save policy</button>
+        <button type="submit" name="action" value="reset" formnovalidate th:if="${currentInstructions != null or currentThreshold > 1 or currentReviewerGroup != null}">Reset to built-in policy</button>
+    </form>
+    <section th:if="${preview}">
+        <h2>Reviewer preview</h2>
+        <p>Required approvals: <span th:text="${threshold}"></span></p>
+        <p th:each="group : ${groups}" th:if="${group.id == reviewerGroupId}">
+            Reviewer group <span th:text="${group.label}"></span>
+            · <span th:text="|${group.size} members|"></span>
+        </p>
+        <pre th:text="${instructions}"></pre>
+    </section>
+    <section>
+        <h2>Policy history</h2>
+        <p th:if="${history.isEmpty()}">No policy changes have been saved.</p>
+        <ol th:unless="${history.isEmpty()}">
+            <li th:each="entry : ${history}">
+                <p th:text="|Version ${entry.version} · ${entry.effectiveAt} · ${entry.author}|"></p>
+                <p>Required approvals: <span th:text="${entry.threshold}"></span></p>
+                <p th:if="${entry.reviewerGroupLabel != null}">Reviewer group <span th:text="${entry.reviewerGroupLabel}"></span></p>
+                <p th:if="${entry.instructions == null and entry.reviewerGroupId == null and entry.threshold == 1}">Reset to built-in policy</p>
+                <pre th:if="${entry.instructions != null}" th:text="${entry.instructions}"></pre>
+            </li>
+        </ol>
+    </section>
+    <a th:href="@{${cataloguePath}}">Return to catalogue</a>
+</main>
+</body>
+</html>

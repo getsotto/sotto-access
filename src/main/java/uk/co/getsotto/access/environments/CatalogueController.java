@@ -2,6 +2,8 @@ package uk.co.getsotto.access.environments;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.Locale;
+import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.security.access.AccessDeniedException;
@@ -24,6 +26,8 @@ import uk.co.getsotto.access.sotto.SottoClient.Failure;
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class CatalogueController {
     static final String CATALOGUE = "/orgs/{org}/environments";
+    private static final String REVIEW_POLICY = "/{environment}/review-policy";
+    private static final String POLICY_HEADING = "Edit review policy";
     private static final String EDIT_LABEL = "/{environment}/edit-label";
     private static final String CATALOGUE_HEADING = "Requestable environments";
     private static final String EDIT_LABEL_HEADING = "Edit environment label";
@@ -48,6 +52,73 @@ class CatalogueController {
             model.addAttribute("firstPage", CatalogueNavigation.from(1, search).path(CATALOGUE, org));
         }
         return "catalogue";
+    }
+
+    @GetMapping(REVIEW_POLICY)
+    String reviewPolicy(@PathVariable String org, @PathVariable String environment,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "") String q,
+            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
+        return policyForm(org, environment, page, q, actor, null, null, "", "1", null, model, response);
+    }
+
+    @PostMapping(path = REVIEW_POLICY, consumes = "application/x-www-form-urlencoded")
+    String updateReviewPolicy(@PathVariable String org, @PathVariable String environment,
+            @RequestParam UUID attempt, @RequestParam long publicationVersion, @RequestParam long version,
+            @RequestParam(defaultValue = "") String instructions, @RequestParam String action,
+            @RequestParam(required = false) String reviewerThreshold,
+            @RequestParam(required = false) UUID reviewerGroupId,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "") String q,
+            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
+        EnvironmentCatalogue.PolicyAction operation;
+        try {
+            operation = EnvironmentCatalogue.PolicyAction.valueOf(action.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException invalid) {
+            return error(response, model, POLICY_HEADING, 400, "Choose a valid review policy action.");
+        }
+        var token = new EnvironmentCatalogue.PolicyToken(attempt, publicationVersion, version);
+        return policyForm(org, environment, page, q, actor, token, operation, instructions, reviewerThreshold == null ? "1" : reviewerThreshold, reviewerGroupId, model, response);
+    }
+
+    private String policyForm(String org, String environment, int page, String query, SottoIdentity actor,
+            EnvironmentCatalogue.PolicyToken token, EnvironmentCatalogue.PolicyAction action, String instructions, String threshold, UUID reviewerGroupId,
+            Model model, HttpServletResponse response) throws Failure {
+        EnvironmentCatalogue.validatePage(page);
+        var navigation = CatalogueNavigation.from(page, query);
+        var editorPath = navigation.path(CATALOGUE + REVIEW_POLICY, org, environment);
+        EnvironmentCatalogue.PolicyResult result;
+        try {
+            result = catalogue.reviewPolicy(actor, org, environment, token, action, instructions, threshold, reviewerGroupId);
+        } catch (EnvironmentCatalogue.Missing missing) {
+            model.addAttribute("returnPath", navigation.path(CATALOGUE, org));
+            model.addAttribute("returnLabel", "Return to catalogue");
+            return error(response, model, POLICY_HEADING, 404, "This environment review policy is unavailable.");
+        }
+        response.setStatus(result.status());
+        if (result.status() == 303) {
+            response.setHeader("Location", editorPath);
+            return null;
+        }
+        var editor = result.editor();
+        model.addAttribute("editorPath", editorPath);
+        model.addAttribute("cataloguePath", navigation.path(CATALOGUE, org));
+        model.addAttribute("environmentLabel", editor.publication().label());
+        model.addAttribute("attempt", editor.attempt());
+        model.addAttribute("publicationVersion", editor.publication().version());
+        model.addAttribute("version", editor.version());
+        model.addAttribute("currentInstructions", editor.instructions());
+        model.addAttribute("currentThreshold", editor.threshold());
+        model.addAttribute("threshold", result.threshold());
+        model.addAttribute("invalidThreshold", result.invalidThreshold());
+        model.addAttribute("history", editor.history());
+        model.addAttribute("groups", editor.groups());
+        model.addAttribute("reviewerGroupId", result.reviewerGroupId());
+        model.addAttribute("currentReviewerGroup", editor.reviewerGroupLabel());
+        model.addAttribute("invalidGroup", result.invalidGroup());
+        model.addAttribute("instructions", result.draft());
+        model.addAttribute("problem", result.problem());
+        model.addAttribute("invalidInstructions", result.status() == 400 && !result.invalidThreshold() && !result.invalidGroup());
+        model.addAttribute("preview", action == EnvironmentCatalogue.PolicyAction.PREVIEW && result.status() == 200);
+        return "edit-environment-review-policy";
     }
 
     @GetMapping(EDIT_LABEL)
@@ -172,6 +243,7 @@ class CatalogueController {
 
     private static String heading(HttpServletRequest request) {
         var route = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if ((CATALOGUE + REVIEW_POLICY).equals(route)) return POLICY_HEADING;
         return (CATALOGUE + EDIT_LABEL).equals(route) ? EDIT_LABEL_HEADING : CATALOGUE_HEADING;
     }
 
