@@ -13,7 +13,7 @@
     <ul th:unless="${groups.isEmpty()}">
         <li th:each="group : ${groups}">
             <a th:href="@{/orgs/{org}/reviewer-groups(org=${org},groupId=${group.id})}" th:text="${group.label}"></a>
-            <span th:text="|${group.size} members|"></span>
+            <span th:text="|${group.size} ${group.size == 1 ? 'member' : 'members'}|"></span>
         </li>
     </ul>
     <a th:if="${selected}" th:href="@{/orgs/{org}/reviewer-groups(org=${org})}">Create a reviewer group</a>
