@@ -24,7 +24,8 @@
         <input th:if="${selected}" type="hidden" name="groupId" th:value="${selected.group.id}">
         <input th:if="${revision != null}" type="hidden" name="revision" th:value="${revision}">
         <label for="label">Group name</label>
-        <input id="label" name="label" required maxlength="100" th:value="${label}">
+        <input id="label" name="label" required maxlength="100" aria-describedby="group-name-help" th:value="${label}">
+        <small id="group-name-help">Use up to 100 characters.</small>
         <label for="memberIds">Sotto user IDs</label>
         <textarea id="memberIds" name="memberIds" rows="6" aria-describedby="member-help" th:text="${memberIds}"></textarea>
         <small id="member-help">Enter up to 50 distinct owner or administrator user IDs separated by spaces or new lines. An empty group has no eligible reviewers.</small>

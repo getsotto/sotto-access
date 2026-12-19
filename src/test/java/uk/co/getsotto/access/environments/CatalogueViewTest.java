@@ -3,6 +3,7 @@ package uk.co.getsotto.access.environments;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -46,9 +47,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class CatalogueViewTest {
     private static final String ORG = "test-org";
     private static final String CATALOGUE = "/orgs/" + ORG + "/environments";
+    private static final String REVIEWER_GROUPS = "/orgs/" + ORG + "/reviewer-groups";
     private static final String ENVIRONMENT_ERROR = "Enter a Sotto environment ID or a link for this organisation on the connected Sotto instance.";
     private final SottoIdentity owner = new SottoIdentity("https://sotto.test/integrations/access/oidc", "owner");
     private final ConnectionApi.Membership membership = mock(ConnectionApi.Membership.class);
+    private final ReviewerGroups reviewerGroups = mock(ReviewerGroups.class);
     private EnvironmentCatalogue catalogue;
     private MockMvc mvc;
 
@@ -72,7 +75,7 @@ class CatalogueViewTest {
         var views = new ThymeleafViewResolver();
         views.setTemplateEngine(engine);
         views.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        mvc = MockMvcBuilders.standaloneSetup(new CatalogueController(catalogue))
+        mvc = MockMvcBuilders.standaloneSetup(new CatalogueController(catalogue), new ReviewerGroupController(reviewerGroups))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setViewResolvers(views)
                 .build();
@@ -82,6 +85,25 @@ class CatalogueViewTest {
     @AfterEach
     void clearIdentity() {
         SecurityContextHolder.clearContext();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void showsReviewerGroupNameLimitOnCreateAndEdit(boolean editing) throws Exception {
+        var group = new ReviewerGroups.Group(UUID.randomUUID(), "Payments reviewers", 1);
+        var selected = editing ? new ReviewerGroups.Detail(group, List.of("alice"), 0, 0, 1) : null;
+        when(reviewerGroups.page(owner, ORG, editing ? group.id() : null))
+                .thenReturn(new ReviewerGroups.Page(UUID.randomUUID(), List.of(group), selected));
+
+        var request = get(REVIEWER_GROUPS);
+        if (editing) {
+            request.param("groupId", group.id().toString());
+        }
+        var html = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains(editing ? "<h2>Edit reviewer group</h2>" : "<h2>Create a reviewer group</h2>",
+                "<small id=\"group-name-help\">Use up to 100 characters.</small>");
+        assertThat(input(html, "label")).contains("maxlength=\"100\"", "aria-describedby=\"group-name-help\"");
     }
 
     @Test
