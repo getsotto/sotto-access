@@ -1283,6 +1283,23 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void renewalIntakeBrowserTitleIdentifiesTheEnvironment() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var requester = signIn("requester");
+        when(renewals.inspect(requester, ORG, "env"))
+                .thenReturn(new RenewalRequests.Intake("Payments", 19L, 2L, null, null, true));
+        when(renewals.inspect(requester, ORG, "ledger"))
+                .thenReturn(new RenewalRequests.Intake("Ledger <EU> & UK", 4L, 1L, null, null, true));
+
+        assertThat(page("/orgs/" + ORG + "/environments/env/renewals"))
+                .contains("<title>Payments · Request an access renewal · Sotto Access</title>");
+        assertThat(page("/orgs/" + ORG + "/environments/ledger/renewals"))
+                .contains("<title>Ledger &lt;EU&gt; &amp; UK · Request an access renewal · Sotto Access</title>")
+                .doesNotContain("Ledger <EU>");
+    }
+
+    @Test
     void renewalIntakeShowsGrantTermsAndSubmitsWithoutAnOriginalRequest() throws Exception {
         var renewals = mock(RenewalRequests.class);
         mvc = views(new RenewalController(renewals));
