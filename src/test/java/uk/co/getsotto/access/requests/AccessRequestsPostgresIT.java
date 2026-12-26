@@ -13,6 +13,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.assertj.core.groups.Tuple;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -209,6 +210,41 @@ class AccessRequestsPostgresIT {
         var approved = requests.detail(actor, id);
         assertThat(approved.reviewProgress().votes()).isEqualTo(pending.reviewProgress().votes());
         assertThat(approved.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved");
+    }
+
+    @Test
+    void pendingQueueMarksOnlyTheRequestsTheReviewerHasApproved() throws Exception {
+        reviewThreshold(1, 2);
+        var first = new SottoIdentity(actor.issuer(), "first");
+        var second = new SottoIdentity(actor.issuer(), "second");
+        var other = new SottoIdentity(actor.issuer(), "bob");
+        authorise(first, ConnectionApi.Role.ADMIN);
+        authorise(second, ConnectionApi.Role.OWNER);
+        authorise(other, ConnectionApi.Role.MEMBER);
+        when(connections.readiness(org, other, "env")).thenReturn(new OrganisationConnections.ReadinessCheck(attempt,
+                Optional.of(new ConnectionApi.Readiness(true, false, true))));
+        for (var requester : List.of(actor, other)) {
+            when(connections.reviewerThreshold(org, attempt, "env", requester.userId(), 2, null))
+                    .thenReturn(ConnectionApi.ReviewerThreshold.SUFFICIENT);
+        }
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        UUID otherId = requests.submit(other, org, "env", null).open().id();
+
+        assertThat(requests.act(first, id, APPROVE, null)).isTrue();
+        assertThat(queueApprovals(first)).containsExactly(tuple(id, 1L, true), tuple(otherId, 0L, false));
+        assertThat(queueApprovals(second)).containsExactly(tuple(id, 1L, false), tuple(otherId, 0L, false));
+
+        when(connections.reviewerThreshold(eq(org), eq(attempt), eq("env"), eq(actor.userId()), eq(2),
+                argThat(ids -> ids != null && ids.size() == 2)))
+                .thenReturn(ConnectionApi.ReviewerThreshold.INSUFFICIENT);
+        assertThat(requests.act(second, id, APPROVE, null)).isTrue();
+        assertThat(queueApprovals(first)).containsExactly(tuple(id, 2L, true), tuple(otherId, 0L, false));
+        assertThat(queueApprovals(second)).containsExactly(tuple(id, 2L, true), tuple(otherId, 0L, false));
+    }
+
+    private List<Tuple> queueApprovals(SottoIdentity reviewer) {
+        return requests.queue(reviewer, org, 1).entries().stream()
+                .map(entry -> tuple(entry.id(), entry.approvalCount(), entry.ownApprovalRecorded())).toList();
     }
 
     @Test
