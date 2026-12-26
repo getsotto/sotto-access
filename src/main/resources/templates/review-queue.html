@@ -36,6 +36,7 @@
             · <th:block th:if="${awaitingGrant}">Submitted </th:block><time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
             <th:block th:if="${!awaitingGrant and entry.requiredApprovals > 1}">
                 · <span th:text="|${entry.approvalCount} recorded · ${entry.requiredApprovals} eligible approvals required|"></span>
+                <th:block th:if="${entry.ownApprovalRecorded}">· Your approval is recorded</th:block>
             </th:block>
             <th:block th:if="${awaitingGrant and entry.approvedAt != null}">
                 · Approved <time th:datetime="${entry.approvedAt}" th:text="${#temporals.format(entry.approvedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>

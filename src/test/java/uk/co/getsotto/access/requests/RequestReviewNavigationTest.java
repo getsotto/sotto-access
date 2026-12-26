@@ -652,6 +652,19 @@ class RequestReviewNavigationTest {
                 "<input type=\"checkbox\" autocomplete=\"off\"> Show local time");
     }
 
+    @Test
+    void pendingQueueTellsReviewersWhichRequestsTheyHaveApproved() throws Exception {
+        var approved = new AccessRequests.QueueEntry(id, "Payments", "member-alex", Instant.EPOCH, null, 1, 2, true);
+        var open = new AccessRequests.QueueEntry(UUID.randomUUID(), "Reporting", "member-sam", Instant.EPOCH, null, 1, 2, false);
+        when(requests.queue(signIn("reviewer"), ORG, 1))
+                .thenReturn(new AccessRequests.QueuePage(List.of(approved, open), false, true));
+        var rows = page(QUEUE).split("<li>");
+        assertThat(rows).hasSize(3);
+        assertThat(rows[1]).contains(">Payments</a>", "1 recorded · 2 eligible approvals required", "· Your approval is recorded");
+        assertThat(rows[2]).contains(">Reporting</a>", "1 recorded · 2 eligible approvals required")
+                .doesNotContain("Your approval is recorded");
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
     void awaitingGrantHistoryReturnsToThePageItCameFrom(int grantPage) throws Exception {

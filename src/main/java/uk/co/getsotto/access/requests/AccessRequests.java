@@ -120,9 +120,9 @@ class AccessRequests {
     }
     record Position(Instant submittedAt, UUID id) {}
     record QueueEntry(UUID id, String label, String requester, Instant submittedAt, Instant approvedAt,
-                      long approvalCount, int requiredApprovals) {
+                      long approvalCount, int requiredApprovals, boolean ownApprovalRecorded) {
         QueueEntry(UUID id, String label, String requester, Instant submittedAt, Instant approvedAt) {
-            this(id, label, requester, submittedAt, approvedAt, approvedAt == null ? 0 : 1, 1);
+            this(id, label, requester, submittedAt, approvedAt, approvedAt == null ? 0 : 1, 1, false);
         }
     }
     record QueuePage(List<QueueEntry> entries, boolean hasNext, boolean reviewAllowed) {}
@@ -594,8 +594,8 @@ class AccessRequests {
         var policy = eligibility(actor, org, member.activeAttempt());
         requireEligibility(policy.readHistory());
         final int pageSize = 12;
-        var parameters = pageParameters(after, page, pageSize, member.issuer(), member.org(), member.activeAttempt(),
-                state, actor.userId(), actor.userId());
+        var parameters = pageParameters(after, page, pageSize, actor.userId(), member.issuer(), member.org(),
+                member.activeAttempt(), state, actor.userId(), actor.userId());
         var sql = """
                 SELECT r.id, r.label, r.requester_id, submission.recorded_at,
                        CASE WHEN r.state = 'Approved' THEN (
@@ -603,7 +603,8 @@ class AccessRequests {
                            ORDER BY id DESC LIMIT 1
                        ) END,
                        (SELECT count(*) FROM access_reviewer_votes WHERE request_id = r.id),
-                       COALESCE(p.reviewer_threshold, 1)
+                       COALESCE(p.reviewer_threshold, 1),
+                       EXISTS (SELECT 1 FROM access_reviewer_votes WHERE request_id = r.id AND reviewer_id = ?)
                 """ + SCOPED_REQUESTS + """
                 LEFT JOIN environment_review_policies p ON (p.issuer, p.org_id, p.env_id, p.version)
                     = (r.issuer, r.org_id, r.env_id, r.review_policy_version)
@@ -619,7 +620,7 @@ class AccessRequests {
                     int required = rs.getInt(7);
                     long count = required == 1 ? (approval == null ? 0 : 1) : rs.getLong(6);
                     return new QueueEntry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                            rs.getTimestamp(4).toInstant(), approval, count, required);
+                            rs.getTimestamp(4).toInstant(), approval, count, required, required > 1 && rs.getBoolean(8));
                 },
                 parameters));
         return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize, policy.review());
