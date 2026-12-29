@@ -1328,6 +1328,23 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void renewalQueueLinksIdentifyTheRequesterWhenEnvironmentLabelsMatch() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var reviewer = signIn("reviewer");
+        var otherId = UUID.randomUUID();
+        when(renewals.queue(reviewer, ORG, 1)).thenReturn(new RenewalRequests.QueuePage(List.of(
+                new RenewalRequests.Entry(id, "Staging", "member-alex"),
+                new RenewalRequests.Entry(otherId, "Staging", "member-sam")), false));
+
+        assertThat(page(QUEUE + "/renewals"))
+                .containsPattern("<a href=\"" + Pattern.quote("/renewals/" + id)
+                        + "\"\\s+aria-label=\"Staging, requested by member-alex\">Staging</a>")
+                .containsPattern("<a href=\"" + Pattern.quote("/renewals/" + otherId)
+                        + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>");
+    }
+
+    @Test
     void renewalReviewKeepsItsQueuePageAndShowsTheSottoHandoffAfterApproval() throws Exception {
         var renewals = mock(RenewalRequests.class);
         mvc = views(new RenewalController(renewals));
