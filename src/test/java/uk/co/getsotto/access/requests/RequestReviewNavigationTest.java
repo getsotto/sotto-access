@@ -120,6 +120,24 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"/my-requests, Open", "/my-requests/completed, Completed"})
+    void myRequestsPaginationNamesAndLinksToTheActiveList(String list, String status) throws Exception {
+        var requester = signIn("requester");
+        var path = "/orgs/" + ORG + list;
+        boolean completed = list.endsWith("completed");
+        var entry = new AccessRequests.OwnEntry(id, "Development", "env-two", completed ? "Declined" : "Pending",
+                Instant.EPOCH);
+        when(requests.ownRequests(requester, ORG, 2, completed))
+                .thenReturn(new AccessRequests.OwnPage(List.of(entry), true));
+
+        var navigation = Pattern.compile("<nav aria-label=\"My requests pages \\(" + status + "\\)\">(.*?)</nav>",
+                Pattern.DOTALL).matcher(page(path + "?page=2"));
+        assertThat(navigation.find()).as("pagination for %s requests", status).isTrue();
+        assertThat(firstHref(navigation.group(1), "Previous page")).isEqualTo(path + "?page=1");
+        assertThat(firstHref(navigation.group(1), "Next page")).isEqualTo(path + "?page=3");
+    }
+
+    @ParameterizedTest
     @CsvSource({"/my-requests, 1, ''", "/my-requests, 2, ?page=2",
             "/my-requests/completed, 1, ''", "/my-requests/completed, 2, ?page=2"})
     void requesterReturnsToTheSameMyRequestsListAndPage(String list, int listPage, String pageQuery) throws Exception {
