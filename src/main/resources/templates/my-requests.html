@@ -33,7 +33,8 @@
             · <time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
         </li>
     </ul>
-    <nav aria-label="My requests pages" th:if="${page > 1 or requests.hasNext}">
+    <nav th:aria-label="${completed ? 'My requests pages (Completed)' : 'My requests pages (Open)'}"
+         th:if="${page > 1 or requests.hasNext}">
         <a th:if="${page > 1}" th:href="@{${listPath}(page=${page - 1})}">Previous page</a>
         <span th:text="|Page ${page}|"></span>
         <a th:if="${requests.hasNext}" th:href="@{${listPath}(page=${page + 1})}">Next page</a>
