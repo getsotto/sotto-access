@@ -215,7 +215,7 @@ class CatalogueViewTest {
         var html = mvc.perform(get(CATALOGUE).param("page", "2"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
-        var form = Pattern.compile("<form method=\"get\" action=\"" + CATALOGUE + "\">(.*?)</form>", Pattern.DOTALL)
+        var form = Pattern.compile("<form method=\"get\" action=\"" + CATALOGUE + "\" role=\"search\" aria-label=\"Search environments\">(.*?)</form>", Pattern.DOTALL)
                 .matcher(html);
         assertThat(form.find()).as("catalogue search form").isTrue();
         assertThat(form.group(1)).contains("Search by environment label", "type=\"search\" name=\"q\"")
@@ -245,6 +245,10 @@ class CatalogueViewTest {
         assertThat(empty).contains("No environments match your search on this page.",
                 "href=\"" + CATALOGUE + "?page=1&amp;q=" + encodedSearch + "\">Previous page</a>",
                 "href=\"" + CATALOGUE + "\">Clear search</a>");
+        var form = Pattern.compile("<form method=\"get\" action=\"" + CATALOGUE + "\" role=\"search\" aria-label=\"Search environments\">(.*?)</form>", Pattern.DOTALL)
+                .matcher(empty);
+        assertThat(form.find()).as("catalogue search form").isTrue();
+        assertThat(form.group(1)).contains("<label for=\"catalogue-search\">Search by environment label</label>", "id=\"catalogue-search\"", "type=\"search\" name=\"q\"", "<button type=\"submit\">Search</button>");
 
         var cleared = mvc.perform(get(CATALOGUE))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
