@@ -10,7 +10,7 @@
 <main>
     <a th:href="@{/orgs/{org}/reviews(org=${org})}">Access request review queue</a>
     <h1>Renewal review queue</h1>
-    <p th:if="${queue.entries.isEmpty()}">No renewals to review on this page.</p>
+    <p th:if="${queue.entries.isEmpty()}">No renewals to review on this page. <a th:if="${page > 1}" th:href="@{/orgs/{org}/reviews/renewals(org=${org},page=1)}">Go to page one</a></p>
     <ul th:unless="${queue.entries.isEmpty()}">
         <li th:each="entry : ${queue.entries}">
             <a th:href="${page > 1} ? @{/renewals/{id}(id=${entry.id},page=${page})} : @{/renewals/{id}(id=${entry.id})}"

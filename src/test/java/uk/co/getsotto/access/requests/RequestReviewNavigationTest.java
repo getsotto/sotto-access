@@ -785,7 +785,7 @@ class RequestReviewNavigationTest {
                         + "\"\\s+aria-label=\"Staging, requested by member-alex\">Staging</a>")
                 .containsPattern("<a href=\"" + Pattern.quote("/requests/" + otherId + pageQuery)
                         + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>")
-                .doesNotContain("Go to first page");
+                .doesNotContain("Go to page one");
     }
 
     @ParameterizedTest
@@ -1389,6 +1389,24 @@ class RequestReviewNavigationTest {
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", detail))
                 .andExpect(flash().attribute("renewalNotice", "Access skipped your action because the renewal had already changed."));
         verify(renewals).act(reviewer, id, AccessRequests.Action.DECLINE, null);
+    }
+
+    @Test
+    void anEmptyLaterRenewalQueuePageLinksBackToTheFirstPage() throws Exception {
+        var renewals = mock(RenewalRequests.class);
+        mvc = views(new RenewalController(renewals));
+        var reviewer = signIn("reviewer");
+        var queue = QUEUE + "/renewals";
+        when(renewals.queue(reviewer, ORG, 1))
+                .thenReturn(new RenewalRequests.QueuePage(List.of(), false));
+        when(renewals.queue(reviewer, ORG, 2))
+                .thenReturn(new RenewalRequests.QueuePage(List.of(), false));
+
+        assertThat(page(queue)).doesNotContain("Go to page one");
+        var html = page(queue + "?page=2");
+        assertThat(html).contains("No renewals to review on this page.");
+        assertThat(link(html, "Go to page one")).isEqualTo(queue + "?page=1");
+        assertThat(link(html, "Previous page")).isEqualTo(queue + "?page=1");
     }
 
     private static SottoIdentity signIn(String user) {
