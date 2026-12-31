@@ -501,6 +501,16 @@ class CatalogueViewTest {
     }
 
     @Test
+    void catalogueOffersSkipLinkToPublishForm() throws Exception {
+        var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("Skip to publish an environment");
+        assertThat(html).contains("publish-environment");
+        assertThat(html.indexOf("Skip to publish an environment"))
+                .isLessThan(html.indexOf("Publish an environment"));
+    }
+
+    @Test
     void initialFormOffersBothEnvironmentFormatsAndDescribesTheLabelHelp() throws Exception {
         var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
